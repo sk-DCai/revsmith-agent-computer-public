@@ -20,8 +20,7 @@ export const messageChannelSchema = z.union([
   z.literal("matrix"),
   z.literal("email"),
   z.literal("sms"),
-  // TODO: confirm final channel taxonomy once bridge gateways land
-  // (migration_plan.md §7.6). Email/SMS are speculative here.
+  // Email/SMS are speculative — confirm when those ingress paths ship.
 ]);
 
 // Old repo used 'user' | 'employee' | 'system'. Bridge ingress is always

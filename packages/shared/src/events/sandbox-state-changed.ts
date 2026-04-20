@@ -9,20 +9,12 @@
 //   - invalidate cached gateway tokens on terminate
 //   - surface failures in the UI with an error message
 //
-// Ported intent from:
-//   old repo: `src/lib/engine/employee-service.ts` (status transitions during
-//             hire / recreate) — the *states*, not the *transport*.
-//   migration_plan.md §7.1, §11.3 (E2B pause/resume semantics TBD).
+// Sandbox state transitions emitted by the worker runtime.
 
 import { z } from "zod";
 
-// E2B sandbox states. Derived from the old employee status taxonomy plus E2B
-// pause/resume concepts. The exact set is TBD until the E2B sandbox lifecycle
-// research in migration_plan.md §11.3 is complete.
-//
-// TODO: confirm this state set against the E2B SDK once the skill is
-// installed. In particular `autoPause` vs `betaPause` may surface additional
-// intermediate states (e.g. "pausing", "resuming") that the UI wants to see.
+// Sandbox state set. Add intermediate states ("pausing", "resuming") if
+// the UI needs to distinguish them.
 export const sandboxStateSchema = z.union([
   // Bridge accepted the hire/recreate request; E2B sandbox creation issued.
   z.literal("provisioning"),

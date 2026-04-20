@@ -31,9 +31,7 @@ export const resolvedViaSchema = z.union([
   z.literal("sms"),
   z.literal("email"),
   z.literal("telegram"),
-  // TODO: enumerate the full set once the bridge notification channels
-  // stabilize (migration_plan.md §7.3). Until then, the union above
-  // covers the common cases; add literals as new channels ship.
+  // Add further literals here as new outbound channels ship.
 ]);
 
 export const approvalResolvedExternalSchema = z.object({

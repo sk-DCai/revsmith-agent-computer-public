@@ -1,7 +1,5 @@
-// String literal unions shared between apps/web (Convex) and apps/bridge.
+// String literal unions shared across packages.
 // Canonical vocabulary for the RevSmith domain.
-// Source of truth for these values moves here from the old prisma/schema.prisma
-// and src/types/* during feature porting (see migration_plan.md §6).
 
 // === TASKS ===
 
