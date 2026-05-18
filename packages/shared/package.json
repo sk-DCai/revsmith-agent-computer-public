@@ -7,9 +7,13 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./desktop": "./desktop/index.ts",
     "./enums": "./src/enums.ts",
     "./events": "./src/events/index.ts",
-    "./hmac": "./src/hmac.ts"
+    "./flags": "./flags/index.ts",
+    "./hmac": "./src/hmac.ts",
+    "./storage/adapter": "./storage/adapter.ts",
+    "./storage/uri": "./storage/uri.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
