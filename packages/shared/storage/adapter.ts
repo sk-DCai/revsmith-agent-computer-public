@@ -1,6 +1,6 @@
 import type { LocalStorageUri } from "./uri";
 
-export type StorageProvider = "convex" | "local" | "daytona_legacy_readonly";
+export type StorageProvider = "convex" | "local";
 
 export interface ConvexStoragePointer {
   provider: "convex";
@@ -12,16 +12,7 @@ export interface LocalStoragePointer {
   uri: LocalStorageUri;
 }
 
-export interface DaytonaLegacyReadonlyPointer {
-  provider: "daytona_legacy_readonly";
-  sandboxId: string;
-  workspacePath: `/workspace/${string}`;
-}
-
-export type StoragePointer =
-  | ConvexStoragePointer
-  | LocalStoragePointer
-  | DaytonaLegacyReadonlyPointer;
+export type StoragePointer = ConvexStoragePointer | LocalStoragePointer;
 
 export interface StorageObjectMetadata {
   contentType: string;

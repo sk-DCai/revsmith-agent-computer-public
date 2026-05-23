@@ -9,7 +9,6 @@ export const flagNames = [
   "whatsappAlpha",
   "localFiles",
   "cuaBeta",
-  "daytonaToolsVisible",
 ] as const;
 
 export type FlagName = (typeof flagNames)[number];
@@ -40,7 +39,6 @@ export const flagDefinitions: Record<FlagName, FlagDefinition> = {
   whatsappAlpha: defineFlag("whatsappAlpha", false),
   localFiles: defineFlag("localFiles", false),
   cuaBeta: defineFlag("cuaBeta", false),
-  daytonaToolsVisible: defineFlag("daytonaToolsVisible", false),
 };
 
 const trueValues = new Set(["1", "true", "yes", "on", "enabled"]);
