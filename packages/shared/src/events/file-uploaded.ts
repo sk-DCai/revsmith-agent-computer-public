@@ -1,5 +1,5 @@
-// `file.uploaded` — the bridge's worker finished uploading a file produced
-// inside an E2B sandbox.
+// `file.uploaded` — a trusted bridge finished registering an uploaded or
+// generated file.
 //
 // Ported shape from:
 //   old repo: `src/lib/engine/file-persistence.ts`
@@ -27,9 +27,9 @@ export const fileUploadedSchema = z.object({
   contentType: z.string().min(1),
   // Bytes. Non-negative; 0 is legal (empty file).
   size: z.number().int().nonnegative(),
-  // Storage coordinates. `storageBucket` is a logical name ("revsmith-files",
-  // "revsmith-exports", ...); `storageKey` is the object path inside it.
-  storageBucket: z.string().min(1),
+  // Storage coordinates. Convex-hosted bytes use `_storage` ids; desktop-local
+  // files use a local:// handle as the key.
+  storageBucket: z.enum(["convex_blob", "local"]),
   storageKey: z.string().min(1),
   // Parent pointers — at least one of taskId/conversationId/employeeId
   // SHOULD be present so the file is reachable in the UI, but Convex tolerates
@@ -40,7 +40,7 @@ export const fileUploadedSchema = z.object({
   taskId: z.string().optional(),
   conversationId: z.string().optional(),
   employeeId: z.string().optional(),
-  // Free-form bridge context (source path in the sandbox, hash, etc.).
+  // Free-form bridge context (source path, hash, etc.).
   // TODO: old repo didn't persist this; decide whether to extend the Convex
   // schema to accept a `metadata` column on files before we wire this through.
   metadata: z.record(z.string(), z.unknown()).optional(),

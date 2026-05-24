@@ -46,6 +46,15 @@ assert.equal(bridgeFilePathSchema.parse("reports/q1.md"), "reports/q1.md");
 assert.deepEqual(bridgeFileReadParamsSchema.parse({ path: "reports/q1.md" }), {
   path: "reports/q1.md",
 });
+assert.deepEqual(bridgeFileReadParamsSchema.parse({
+  path: "reports/q1.md",
+  offsetBytes: 10,
+  maxBytes: 20,
+}), {
+  path: "reports/q1.md",
+  offsetBytes: 10,
+  maxBytes: 20,
+});
 
 for (const path of [
   "/Users/alice/report.md",

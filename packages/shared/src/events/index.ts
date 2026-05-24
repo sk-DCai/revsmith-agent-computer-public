@@ -21,7 +21,6 @@ import { z } from "zod";
 import { approvalResolvedExternalSchema } from "./approval-resolved-external";
 import { fileUploadedSchema } from "./file-uploaded";
 import { messageIngestedSchema } from "./message-ingested";
-import { sandboxStateChangedSchema } from "./sandbox-state-changed";
 import { taskLifecycleSchema } from "./task-lifecycle";
 
 export const bridgeEventSchema = z.discriminatedUnion("type", [
@@ -29,7 +28,6 @@ export const bridgeEventSchema = z.discriminatedUnion("type", [
   approvalResolvedExternalSchema,
   taskLifecycleSchema,
   fileUploadedSchema,
-  sandboxStateChangedSchema,
 ]);
 
 export type BridgeEvent = z.infer<typeof bridgeEventSchema>;
@@ -43,7 +41,6 @@ export {
   approvalResolvedExternalSchema,
   fileUploadedSchema,
   messageIngestedSchema,
-  sandboxStateChangedSchema,
   taskLifecycleSchema,
 };
 
@@ -58,10 +55,6 @@ export type {
   MessageIngestedEvent,
   MessageRoleValue,
 } from "./message-ingested";
-export type {
-  SandboxState,
-  SandboxStateChangedEvent,
-} from "./sandbox-state-changed";
 export type {
   TaskLifecycleEvent,
   TaskLifecyclePhase,

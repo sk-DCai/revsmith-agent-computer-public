@@ -37,7 +37,7 @@ export const flagDefinitions: Record<FlagName, FlagDefinition> = {
   skillPacks: defineFlag("skillPacks", false),
   telegramAlpha: defineFlag("telegramAlpha", false),
   whatsappAlpha: defineFlag("whatsappAlpha", false),
-  localFiles: defineFlag("localFiles", false),
+  localFiles: defineFlag("localFiles", true),
   cuaBeta: defineFlag("cuaBeta", false),
 };
 

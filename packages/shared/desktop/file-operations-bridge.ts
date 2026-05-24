@@ -17,6 +17,7 @@ export const bridgeFilePathSchema = z.union([
 
 export const bridgeFileReadParamsSchema = z.object({
   path: bridgeFilePathSchema,
+  offsetBytes: z.number().int().nonnegative().optional(),
   maxBytes: z.number().int().positive().optional(),
 });
 
