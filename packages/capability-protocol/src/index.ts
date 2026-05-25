@@ -44,10 +44,25 @@ export const agentHostStatusSchema = z.discriminatedUnion("state", [
 
 export const agentHostGetStatusResponseSchema = agentHostStatusSchema;
 
+export const desktopRuntimeConfigRequestSchema = z.undefined();
+
+export const desktopRuntimeConfigSchema = z.object({
+  convexUrl: z.string().min(1).optional(),
+  convexUrlSource: z.union([
+    z.literal("REVSMITH_DESKTOP_CONVEX_URL"),
+    z.literal("NEXT_PUBLIC_CONVEX_URL"),
+    z.literal("unset"),
+  ]),
+});
+
 export type AgentHostGetStatusRequest = z.infer<
   typeof agentHostGetStatusRequestSchema
 >;
 export type AgentHostStatus = z.infer<typeof agentHostStatusSchema>;
+export type DesktopRuntimeConfig = z.infer<typeof desktopRuntimeConfigSchema>;
+export type DesktopRuntimeConfigRequest = z.infer<
+  typeof desktopRuntimeConfigRequestSchema
+>;
 
 export function parseAgentHostGetStatusRequest(
   value: unknown,
@@ -59,4 +74,14 @@ export function parseAgentHostGetStatusResponse(
   value: unknown,
 ): AgentHostStatus {
   return agentHostGetStatusResponseSchema.parse(value);
+}
+
+export function parseDesktopRuntimeConfigRequest(
+  value: unknown,
+): DesktopRuntimeConfigRequest {
+  return desktopRuntimeConfigRequestSchema.parse(value);
+}
+
+export function parseDesktopRuntimeConfig(value: unknown): DesktopRuntimeConfig {
+  return desktopRuntimeConfigSchema.parse(value);
 }
