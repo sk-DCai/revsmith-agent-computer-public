@@ -220,6 +220,31 @@ describe("evaluateWrite — sensitive_data_blocked", () => {
       expect(result.error.code).toBe("sensitive_data_blocked");
     }
   });
+
+  it("blocks modern GitHub token formats before durable writes", () => {
+    const tokens = [
+      "github_pat_abcdefghijklmnopqrst_ABCDEFGHIJKLMNOPQRST",
+      "gho_abcdefghijklmnopqrst",
+      "ghu_abcdefghijklmnopqrst",
+      "ghs_abcdefghijklmnopqrst",
+      "ghr_abcdefghijklmnopqrst",
+    ];
+
+    for (const token of tokens) {
+      const result = evaluateWrite({
+        draft: userDraft({ content: `GitHub token: ${token}` }),
+        callerKind: "user",
+        now: NOW,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("sensitive_data_blocked");
+        if (result.error.code === "sensitive_data_blocked") {
+          expect(result.error.matched).toContain("github_pat");
+        }
+      }
+    }
+  });
 });
 
 describe("applyWrite", () => {

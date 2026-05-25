@@ -29,7 +29,6 @@ const StructuredRetrievalRequestSchema = z.object({
 
 export interface SelectMemoriesForContextInput {
   readonly store: MemoryStorePort;
-  readonly scope: MemoryScope;
   readonly request: StructuredRetrievalRequest;
   readonly budget: AlwaysLoadedBudget;
   readonly now?: number;
@@ -41,7 +40,7 @@ export interface SelectMemoriesForContextInput {
  *   1. validate the request via Zod (defense in depth — most callers already
  *      validated at their own boundary)
  *   2. ask the store for up to `STRUCTURED_RETRIEVAL_MAX_ITEMS` rows scoped to
- *      `scope`, narrowed by `query` and `type`
+ *      `request.scope`, narrowed by `query` and `type`
  *   3. apply structured filters the store does not natively handle
  *      (`entity`, `modality`) and re-score
  *   4. enforce the always-loaded budget
@@ -51,7 +50,7 @@ export async function selectMemoriesForContext(
 ): Promise<readonly MemoryItem[]> {
   const request = StructuredRetrievalRequestSchema.parse(input.request);
 
-  const searched = await input.store.search(input.scope, {
+  const searched = await input.store.search(request.scope, {
     query: request.query ?? "",
     type: request.type ?? null,
     limit: STRUCTURED_RETRIEVAL_MAX_ITEMS,

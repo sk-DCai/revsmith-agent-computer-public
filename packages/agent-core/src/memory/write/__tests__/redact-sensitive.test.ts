@@ -58,6 +58,22 @@ describe("containsSensitiveData", () => {
     expect(result.matched).toContain("github_pat");
   });
 
+  it("flags modern GitHub token prefixes", () => {
+    const tokens = [
+      "github_pat_abcdefghijklmnopqrst_ABCDEFGHIJKLMNOPQRST",
+      "gho_abcdefghijklmnopqrst",
+      "ghu_abcdefghijklmnopqrst",
+      "ghs_abcdefghijklmnopqrst",
+      "ghr_abcdefghijklmnopqrst",
+    ];
+
+    for (const token of tokens) {
+      const result = containsSensitiveData(`token=${token}`);
+      expect(result.hit).toBe(true);
+      expect(result.matched).toContain("github_pat");
+    }
+  });
+
   it("does not flag plain text", () => {
     const result = containsSensitiveData(
       "Alice runs sales ops and prefers Slack to email.",

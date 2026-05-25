@@ -78,9 +78,10 @@ export async function runMemoryConsolidation(
 
   const ops = modelResult.object.operations;
   const appliedOps: ConsolidationApplyResult[] = [];
+  const consideredIds = new Set(considered.map((item) => item.id));
 
   for (const op of ops) {
-    appliedOps.push(await applyOp(op, input, deps.store));
+    appliedOps.push(await applyOp(op, input, deps.store, consideredIds));
   }
 
   return {
@@ -162,6 +163,7 @@ async function applyOp(
   op: ConsolidationOp,
   input: ConsolidationInput,
   store: MemoryStorePort,
+  consideredIds: ReadonlySet<string>,
 ): Promise<ConsolidationApplyResult> {
   switch (op.kind) {
     case "write": {
@@ -178,7 +180,7 @@ async function applyOp(
           error: "cross_scope_rejected",
         };
       }
-      const draft = opDraftToMemoryItemDraft(op.draft);
+      const draft = opDraftToMemoryItemDraft(op.draft, input);
       const result = await applyWrite(
         { draft, callerKind: "agent", now: input.now },
         store,
@@ -193,6 +195,13 @@ async function applyOp(
       };
     }
     case "supersede": {
+      if (!consideredIds.has(op.existingId)) {
+        return {
+          kind: "skipped_policy_error",
+          op,
+          error: "target_not_considered",
+        };
+      }
       if (
         op.replacementDraft.orgId !== input.orgId ||
         op.replacementDraft.employeeId !== input.employeeId
@@ -203,7 +212,10 @@ async function applyOp(
           error: "cross_scope_rejected",
         };
       }
-      const replacementDraft = opDraftToMemoryItemDraft(op.replacementDraft);
+      const replacementDraft = opDraftToMemoryItemDraft(
+        op.replacementDraft,
+        input,
+      );
       const result = await applySupersede(
         {
           existingId: op.existingId,
@@ -230,6 +242,13 @@ async function applyOp(
       };
     }
     case "confirm": {
+      if (!consideredIds.has(op.existingId)) {
+        return {
+          kind: "skipped_policy_error",
+          op,
+          error: "target_not_considered",
+        };
+      }
       return {
         kind: "confirm_skipped_unsupported",
         op,
@@ -244,6 +263,7 @@ async function applyOp(
 
 function opDraftToMemoryItemDraft(
   draft: Extract<ConsolidationOp, { kind: "write" }>["draft"],
+  input: ConsolidationInput,
 ): MemoryItemDraft {
   return {
     orgId: draft.orgId,
@@ -255,7 +275,7 @@ function opDraftToMemoryItemDraft(
     isActive: draft.isActive,
     pinnedByUser: draft.pinnedByUser,
     pinnedAt: draft.pinnedAt,
-    sourceConversationId: draft.sourceConversationId,
+    sourceConversationId: input.sourceConversationId,
     writtenBy: draft.writtenBy,
     entity: draft.entity,
     modality: draft.modality,

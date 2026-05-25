@@ -256,7 +256,6 @@ describe("selectMemoriesForContext", () => {
 
     const out = await selectMemoriesForContext({
       store,
-      scope: EMP_SCOPE,
       request: {
         scope: EMP_SCOPE,
         query: "alpha",
@@ -276,10 +275,30 @@ describe("selectMemoriesForContext", () => {
     }
     const out = await selectMemoriesForContext({
       store,
-      scope: EMP_SCOPE,
       request: { scope: EMP_SCOPE, query: "alpha" },
       budget: { maxChars: 100_000, maxItems: 100 },
     });
     expect(out.length).toBeLessThanOrEqual(STRUCTURED_RETRIEVAL_MAX_ITEMS);
+  });
+
+  it("queries the store with request.scope", async () => {
+    const searchedScopes: MemoryScope[] = [];
+    const store = {
+      ...createInMemoryMemoryStore(),
+      search: async (scope: MemoryScope) => {
+        searchedScopes.push(scope);
+        return [buildItem({ id: "scoped", content: "scoped memory" })];
+      },
+    };
+
+    const out = await selectMemoriesForContext({
+      store,
+      request: { scope: EMP_SCOPE },
+      budget: { maxChars: 1_000, maxItems: 5 },
+      now: 1_000,
+    });
+
+    expect(out).toHaveLength(1);
+    expect(searchedScopes).toEqual([EMP_SCOPE]);
   });
 });

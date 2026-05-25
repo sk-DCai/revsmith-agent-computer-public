@@ -34,8 +34,11 @@ const SENSITIVE_PATTERNS: readonly SensitivePattern[] = [
     name: "pem_private_key",
     pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/u,
   },
-  // GitHub personal access token.
-  { name: "github_pat", pattern: /ghp_[A-Za-z0-9]{20,}/u },
+  // GitHub token family: classic PATs, fine-grained PATs, OAuth/app tokens.
+  {
+    name: "github_pat",
+    pattern: /(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/u,
+  },
 ];
 
 export interface SensitiveDetectionResult {

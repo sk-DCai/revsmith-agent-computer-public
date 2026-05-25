@@ -3,15 +3,27 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:workflow": "vitest run --config vitest.workflow.config.ts"
+  },
+  "dependencies": {
+    "@workflow/ai": "^4.1.2",
+    "ai": "6.0.188",
+    "neverthrow": "^8",
+    "workflow": "^4.2.4",
+    "zod": "^4.3.6"
   },
   "devDependencies": {
-    "typescript": "5"
+    "@workflow/vitest": "4.0.5",
+    "typescript": "5",
+    "vitest": "^4.1.2"
   }
 }

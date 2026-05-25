@@ -149,6 +149,28 @@ describe("runMemoryConsolidation", () => {
     expect(employeeRows).toHaveLength(2);
   });
 
+  it("uses the trusted input conversation id instead of model draft provenance", async () => {
+    const store = createInMemoryMemoryStore([recentItem()]);
+    const { port } = makeFakeModel([
+      {
+        kind: "write",
+        draft: { ...writeDraft, sourceConversationId: "forged-conv" },
+      },
+    ]);
+
+    const summary = await runMemoryConsolidation(baseInput(), {
+      model: port,
+      store,
+    });
+
+    expect(summary.appliedOps[0]?.kind).toBe("applied_write");
+    const employeeRows = await store.listByScope(employeeScope);
+    const written = employeeRows.find(
+      (row) => row.content === writeDraft.content,
+    );
+    expect(written?.sourceConversationId).toBe(CONV_ID);
+  });
+
   it("applies a supersede op via the supersede policy", async () => {
     const existing = recentItem();
     const store = createInMemoryMemoryStore([existing]);
@@ -190,6 +212,22 @@ describe("runMemoryConsolidation", () => {
 
     expect(summary.appliedOps[0]?.kind).toBe("confirm_skipped_unsupported");
     expect(summary.appliedOps[0]?.itemId).toBe(existing.id);
+  });
+
+  it("rejects confirm ops for ids outside the candidate set", async () => {
+    const existing = recentItem();
+    const store = createInMemoryMemoryStore([existing, ancientItem()]);
+    const { port } = makeFakeModel([
+      { kind: "confirm", existingId: "mem-ancient" },
+    ]);
+
+    const summary = await runMemoryConsolidation(baseInput(), {
+      model: port,
+      store,
+    });
+
+    expect(summary.appliedOps[0]?.kind).toBe("skipped_policy_error");
+    expect(summary.appliedOps[0]?.error).toBe("target_not_considered");
   });
 
   it("records noop ops in the summary", async () => {
@@ -281,6 +319,32 @@ describe("runMemoryConsolidation", () => {
     expect(summary.appliedOps[0]?.error).toBe("cross_scope_rejected");
   });
 
+  it("rejects supersede ops for ids outside the candidate set", async () => {
+    const existing = recentItem();
+    const ancient = ancientItem();
+    const store = createInMemoryMemoryStore([existing, ancient]);
+    const { port } = makeFakeModel([
+      {
+        kind: "supersede",
+        existingId: ancient.id,
+        replacementDraft: {
+          ...writeDraft,
+          content: "off-window row should not be changed",
+        },
+      },
+    ]);
+
+    const summary = await runMemoryConsolidation(baseInput(), {
+      model: port,
+      store,
+    });
+
+    expect(summary.appliedOps[0]?.kind).toBe("skipped_policy_error");
+    expect(summary.appliedOps[0]?.error).toBe("target_not_considered");
+    const unchanged = await store.getById(ancient.id);
+    expect(unchanged?.supersededAt).toBeNull();
+  });
+
   it("rejects empty scopes via Zod input validation", async () => {
     const { port } = makeFakeModel([]);
     const store = createInMemoryMemoryStore([]);
@@ -293,5 +357,41 @@ describe("runMemoryConsolidation", () => {
         { model: port, store },
       ),
     ).rejects.toThrow();
+  });
+
+  it("rejects scopes from a foreign org before reading memory", async () => {
+    const { port, calls } = makeFakeModel([]);
+    const store = createInMemoryMemoryStore([recentItem()]);
+    await expect(
+      runMemoryConsolidation(
+        {
+          ...baseInput(),
+          scopes: [{ ...employeeScope, orgId: "foreign-org" }],
+        },
+        { model: port, store },
+      ),
+    ).rejects.toThrow(/scope orgId/u);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects scope kinds the Phase 07 store cannot isolate precisely", async () => {
+    const { port, calls } = makeFakeModel([]);
+    const store = createInMemoryMemoryStore([recentItem()]);
+    await expect(
+      runMemoryConsolidation(
+        {
+          ...baseInput(),
+          scopes: [
+            {
+              kind: "conversation",
+              orgId: ORG_ID,
+              conversationId: CONV_ID,
+            },
+          ],
+        },
+        { model: port, store },
+      ),
+    ).rejects.toThrow(/employee-isolated/u);
+    expect(calls).toHaveLength(0);
   });
 });

@@ -22,23 +22,11 @@ import {
   type ListByScopeOptions,
   type SupersedeResult,
 } from "./memory-store-port.js";
+import { scoreMemory } from "./retrieval/retrieval-policy.js";
 import type { MemoryScope } from "./scope.js";
-
-/**
- * Mirror of the weight table in `apps/web/convex/memory.ts`. Kept private to
- * the adapter; the retrieval policy module owns the canonical export.
- */
-const MEMORY_TYPE_WEIGHT: Readonly<Record<string, number>> = {
-  fact: 3,
-  rule: 3,
-  preference: 2,
-  context: 2,
-  procedure: 1,
-};
 
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 export interface InMemoryMemoryStoreOptions {
   /** Deterministic clock injection for tests. Defaults to `Date.now`. */
@@ -103,27 +91,6 @@ export function createInMemoryMemoryStore(
     }
   }
 
-  function scoreRow(
-    row: MemoryItem,
-    tokens: readonly string[],
-    nowMs: number,
-  ): number {
-    const haystack = [
-      row.content,
-      row.entity ?? "",
-      row.source ?? "",
-    ]
-      .join(" ")
-      .toLowerCase();
-    const hits = tokens.reduce(
-      (acc, token) => acc + (haystack.includes(token) ? 1 : 0),
-      0,
-    );
-    const typeWeight = MEMORY_TYPE_WEIGHT[row.type] ?? 1;
-    const ageDays = Math.max(0, (nowMs - row.updatedAt) / MS_PER_DAY);
-    return typeWeight * 100 + hits - ageDays;
-  }
-
   function tokensMatch(row: MemoryItem, tokens: readonly string[]): boolean {
     if (tokens.length === 0) return true;
     const haystack = [
@@ -181,7 +148,9 @@ export function createInMemoryMemoryStore(
         candidates.sort((a, b) => b.updatedAt - a.updatedAt);
       } else {
         candidates.sort(
-          (a, b) => scoreRow(b, tokens, nowMs) - scoreRow(a, tokens, nowMs),
+          (a, b) =>
+            scoreMemory({ item: b, query: params.query, now: nowMs }) -
+            scoreMemory({ item: a, query: params.query, now: nowMs }),
         );
       }
 
