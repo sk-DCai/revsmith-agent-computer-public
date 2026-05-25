@@ -82,11 +82,13 @@ export const capabilityNodeSchema = z.object({
 
 export type CapabilityNode = z.infer<typeof capabilityNodeSchema>;
 
+// P2-E — V1 grant permissions: {read, write, shell} only. Legacy `delete`
+// and `execute` toggles were removed: `local_file.delete` is gated by
+// `write`; `local_shell.python_install` is gated by `shell`.
 export const workspaceGrantPermissionsSchema = z.object({
   read: z.boolean(),
   write: z.boolean(),
-  delete: z.boolean(),
-  execute: z.boolean(),
+  shell: z.boolean(),
 });
 
 export type WorkspaceGrantPermissions = z.infer<typeof workspaceGrantPermissionsSchema>;
