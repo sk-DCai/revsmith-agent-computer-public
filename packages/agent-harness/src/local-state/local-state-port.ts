@@ -4,13 +4,31 @@
 // Phase 05 binds concrete `better-sqlite3` implementations behind this surface
 // (stream ledger, result-body store, preview cache, replay snapshots,
 // projection queue). The harness never sees SQLite directly.
+//
+// Phase 05 Chunk 6 append: `createSqliteLocalState` wires one `SqliteStore`
+// through all five SQLite ports, satisfying R7 (single-writer invariant: one
+// DB handle per agent-host process). The existing port interfaces stay
+// byte-stable; the aggregator returns a `SqliteLocalState` superset that adds
+// `close()` (the Phase 04 `LocalStatePort` deliberately does not own
+// lifecycle, so we expose `close()` only on the aggregator return type).
 
 import { type Result } from "neverthrow";
+import { z } from "zod";
 import type { LocalEventLedger } from "../events/local-event-ledger.js";
 import type { ProjectionQueuePort } from "../projection/projection-queue.js";
 import type { HarnessError } from "../runtime/errors.js";
 import type { AgentRunId } from "../runtime/run-config.js";
 import type { ResultRefStore } from "../vfs/result-ref-types.js";
+import { LOCAL_STATE_SCHEMA_VERSION, runMigrations } from "./sqlite/migrations/index.js";
+import { createSqliteEventLedger } from "./sqlite/sqlite-event-ledger.js";
+import { createSqlitePreviewCache } from "./sqlite/sqlite-preview-cache.js";
+import { createSqliteProjectionQueue } from "./sqlite/sqlite-projection-queue.js";
+import { createSqliteRefStore } from "./sqlite/sqlite-ref-store.js";
+import { createSqliteReplaySnapshots } from "./sqlite/sqlite-replay-snapshots.js";
+import {
+  type SqliteStore,
+  createSqliteStore,
+} from "./sqlite/sqlite-store.js";
 
 export interface PreviewCacheValue {
   readonly bytes: Uint8Array;
@@ -59,4 +77,132 @@ export interface LocalStatePort {
   readonly previewCache: PreviewCachePort;
   readonly replaySnapshots: ReplaySnapshotPort;
   readonly projectionQueue: ProjectionQueuePort;
+}
+
+// === Phase 05 Chunk 6: SQLite aggregator factory ===========================
+//
+// DP-05-g (LOCKED): `createSqliteLocalState` lives here, appended to the
+// Phase 04 file, so the public surface in `src/index.ts` (closed in Chunk 7)
+// gains exactly one factory + one schema + one type.
+// R7 (single-writer invariant): the aggregator opens ONE `SqliteStore` and
+// hands it to all five SQLite ports. `close()` calls `store.close()` exactly
+// once - subsequent calls are idempotent because `createSqliteStore` flips an
+// internal `closed` flag.
+// DP-05-c (LOCKED): the optional `encryption` adapter wires through to
+// `refStore` and `previewCache` only. `ledger`, `projectionQueue`, and
+// `replaySnapshots` write plaintext (operational diagnostics matter; their
+// payloads are already Zod-validated event envelopes).
+// DP-05-l (LOCKED): no HarnessError schema delta. The factory throws if
+// migrations fail (programmer/install-time error - the DB cannot be used
+// without its schema) - this is acceptable because the factory runs at
+// agent-host startup, before any user-facing surface is exposed. Callers
+// catching this exception should fail-stop with an install error, not a
+// runtime fallback.
+
+// Local declaration of the encryption adapter shape. Chunks 4 and 5 declare
+// the same structural interface in their own files; Chunk 7 will consolidate
+// all three into `local-state/encryption.ts` and re-import them. Keep this in
+// sync with the sibling declarations until the consolidation lands.
+export interface BodyEncryptionAdapter {
+  seal(plaintext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
+  open(ciphertext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
+}
+
+// Re-export so consumers (Chunk 7 `src/index.ts`) can pull the constant from
+// the aggregator module without reaching into `sqlite/migrations/index.ts`.
+export { LOCAL_STATE_SCHEMA_VERSION };
+
+// Zod-validated subset of the factory options. Function-shaped fields
+// (`encryption`) cannot be schema-validated structurally, so they live on the
+// TS type alongside the parsed scalar fields.
+export const SqliteLocalStateOptionsSchema = z.object({
+  dir: z.string().min(1),
+  filename: z.string().min(1).optional(),
+  readonly: z.boolean().optional(),
+});
+
+export type SqliteLocalStateOptions = z.infer<
+  typeof SqliteLocalStateOptionsSchema
+> & {
+  readonly encryption?: BodyEncryptionAdapter;
+};
+
+/**
+ * Aggregator superset of `LocalStatePort` that adds the DB lifecycle method.
+ * The Phase 04 `LocalStatePort` interface stays byte-stable; callers that want
+ * to own the close lifecycle should accept `SqliteLocalState` directly.
+ */
+export interface SqliteLocalState extends LocalStatePort {
+  /** Close the underlying SQLite store. Idempotent. */
+  close(): void;
+}
+
+/**
+ * Build a `SqliteLocalState` wired against a single `SqliteStore`. Applies
+ * pending migrations on open. Throws `HarnessError` if migrations fail (rare;
+ * indicates a broken install). Encryption wires through to `refStore` and
+ * `previewCache` only per DP-05-c.
+ */
+export function createSqliteLocalState(
+  options: SqliteLocalStateOptions,
+): SqliteLocalState {
+  // Re-parse to fail fast on bad input. We pass scalar fields through the
+  // Zod schema and forward `encryption` separately because it is a function
+  // shape.
+  const parsed = SqliteLocalStateOptionsSchema.parse({
+    dir: options.dir,
+    ...(options.filename === undefined ? {} : { filename: options.filename }),
+    ...(options.readonly === undefined ? {} : { readonly: options.readonly }),
+  });
+
+  const store: SqliteStore = createSqliteStore(parsed);
+
+  const migrated = runMigrations(store);
+  if (migrated.isErr()) {
+    // Close the half-open DB to release the file handle before rethrowing.
+    store.close();
+    // The factory is a startup-time call; surfacing the typed HarnessError as
+    // a thrown value is the right shape for install/programmer errors. The
+    // `Result`-returning alternative would force every desktop launch site to
+    // unwrap and either crash or fall back - there is no meaningful fallback.
+    throw migrated.error;
+  }
+
+  const refStore = createSqliteRefStore({
+    store,
+    ...(options.encryption === undefined
+      ? {}
+      : { encryption: options.encryption }),
+  });
+  const previewCache = createSqlitePreviewCache({
+    store,
+    ...(options.encryption === undefined
+      ? {}
+      : { encryption: options.encryption }),
+  });
+  const ledger = createSqliteEventLedger({ store });
+  const replaySnapshots = createSqliteReplaySnapshots({ store });
+  const projectionQueue = createSqliteProjectionQueue({ store });
+
+  return {
+    ledger,
+    refStore,
+    previewCache,
+    replaySnapshots,
+    projectionQueue,
+    close(): void {
+      // `createSqliteStore` keeps its own `closed` flag - double-close is a
+      // no-op there - so we forward unconditionally.
+      store.close();
+    },
+  };
+}
+
+/**
+ * Convenience for callers that hold a `SqliteLocalState` reference and want
+ * lifecycle to be expressed as a free function (matches Phase 02 child-process
+ * shutdown patterns). Idempotent.
+ */
+export function closeSqliteLocalState(port: SqliteLocalState): void {
+  port.close();
 }
