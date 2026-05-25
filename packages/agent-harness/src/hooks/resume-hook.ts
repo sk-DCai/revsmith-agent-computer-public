@@ -59,10 +59,14 @@ export async function resumeHarnessHook<TPayload>(
   }
   args.seenKeys.add(args.idempotencyKey);
 
-  return args.handler({
+  const resumed = await args.handler({
     hookToken: args.hookToken,
     payload: parsed.value,
     actor: args.actor,
     idempotencyKey: args.idempotencyKey,
   });
+  if (resumed.isErr()) {
+    args.seenKeys.delete(args.idempotencyKey);
+  }
+  return resumed;
 }

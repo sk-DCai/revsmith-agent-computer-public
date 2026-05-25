@@ -371,7 +371,7 @@ describe("pipeDurableAgentStreamToLedger", () => {
     expect(events.every((e) => e.type === "model.chunk")).toBe(true);
   });
 
-  it("invokes onTimelineEvent callback after downstream write", async () => {
+  it("invokes onTimelineEvent callback before downstream write", async () => {
     const writeOrder: string[] = [];
     const downstream = new WritableStream<UIMessageChunk>({
       write(): void {
@@ -399,15 +399,14 @@ describe("pipeDurableAgentStreamToLedger", () => {
     await writer.close();
     await done;
 
-    // downstream must be written before timeline callback fires.
-    expect(writeOrder[0]).toBe("downstream");
-    expect(writeOrder[1]).toBe("timeline");
+    expect(writeOrder[0]).toBe("timeline");
+    expect(writeOrder[1]).toBe("downstream");
     expect(seenTimeline).toEqual([
       { kind: "text.delta", messageId: "m1", text: "x" },
     ]);
   });
 
-  it("forwarding completes even when ledger.append rejects", async () => {
+  it("does not forward persisted chunks when ledger.append rejects", async () => {
     const seen: UIMessageChunk[] = [];
     const downstream = new WritableStream<UIMessageChunk>({
       write(chunk: UIMessageChunk): void {
@@ -438,16 +437,12 @@ describe("pipeDurableAgentStreamToLedger", () => {
     });
 
     const writer = writable.getWriter();
-    await writer.write({ type: "text-delta", id: "m1", delta: "x" });
-    await writer.close();
+    await expect(
+      writer.write({ type: "text-delta", id: "m1", delta: "x" }),
+    ).rejects.toMatchObject({ kind: "programmer_error" });
 
-    // Downstream must have observed the chunk regardless of ledger failure.
-    expect(seen).toHaveLength(1);
-    const finalResult = await done;
-    expect(finalResult.isErr()).toBe(true);
-    if (finalResult.isErr()) {
-      expect(finalResult.error.kind).toBe("programmer_error");
-    }
+    expect(seen).toHaveLength(0);
+    await expect(writer.closed).rejects.toMatchObject({ kind: "programmer_error" });
   });
 
   it("aborting the upstream writer propagates to downstream", async () => {

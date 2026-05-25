@@ -1,4 +1,4 @@
-import { ok } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createCancellationToken } from "../runtime/cancellation.js";
@@ -329,6 +329,28 @@ describe("resumeHarnessHook", () => {
       expect(result.value).toEqual({ resumed: false });
     }
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("does not consume idempotency key when the resume handler fails", async () => {
+    const seen = new Set<string>();
+    const handler: ResumeHookHandler = vi.fn(async () =>
+      err({
+        kind: "vendor_error",
+        vendor: "workflow",
+        message: "temporary failure",
+      } as const),
+    );
+    const result = await resumeHarnessHook<Payload>({
+      hook,
+      hookToken: TOKEN_B,
+      payload: { approved: false },
+      actor: { id: "user_2" },
+      idempotencyKey: "idem-4",
+      seenKeys: seen,
+      handler,
+    });
+    expect(result.isErr()).toBe(true);
+    expect(seen.has("idem-4")).toBe(false);
   });
 });
 

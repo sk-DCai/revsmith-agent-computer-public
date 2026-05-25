@@ -2,6 +2,8 @@ import { err, ok } from "neverthrow";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createCancellationToken } from "./cancellation.js";
+import { createInMemorySeqAllocator } from "../events/event-seq.js";
+import { createInMemoryEventLedger } from "../events/local-event-ledger.js";
 import { createDurableAgentSession } from "./durable-agent-session.js";
 import { HarnessErrorSchema, toHarnessError } from "./errors.js";
 import {
@@ -20,6 +22,25 @@ const streamMock = vi.fn(async (_args: unknown) => ({
 }));
 
 const constructorMock = vi.fn();
+const THREAD_ID = AgentThreadIdSchema.parse("thread_runtime");
+
+function makeRunConfig(runId: string) {
+  return {
+    agentRunId: AgentRunIdSchema.parse(runId),
+    agentThreadId: THREAD_ID,
+    actor: { kind: "user" as const, id: "user_1" },
+    model: { provider: "anthropic", modelId: "claude-opus" },
+    runtimeLocation: "workflow_step" as const,
+    createdAt: "2026-05-25T00:00:00.000Z",
+  };
+}
+
+function makeEntrypointHarness() {
+  return {
+    ledger: createInMemoryEventLedger(),
+    allocator: createInMemorySeqAllocator(),
+  };
+}
 
 vi.mock("@workflow/ai/agent", () => {
   class DurableAgent {
@@ -192,9 +213,11 @@ describe("createWorkflowEntrypoint", () => {
   it("invokes happy path through runFn", async () => {
     const ep = createWorkflowEntrypoint({
       name: "demo",
+      ...makeEntrypointHarness(),
+      source: "harness",
+      runConfig: makeRunConfig("run_b"),
       inputSchema: InputSchema,
       outputSchema: OutputSchema,
-      agentRunId: AgentRunIdSchema.parse("run_b"),
       runFn: async (input) => ok({ y: input.x + 1 }),
     });
     const result = await ep.invoke({ x: 1 });
@@ -207,9 +230,11 @@ describe("createWorkflowEntrypoint", () => {
   it("returns validation_error on bad input", async () => {
     const ep = createWorkflowEntrypoint({
       name: "demo",
+      ...makeEntrypointHarness(),
+      source: "harness",
+      runConfig: makeRunConfig("run_c"),
       inputSchema: InputSchema,
       outputSchema: OutputSchema,
-      agentRunId: AgentRunIdSchema.parse("run_c"),
       runFn: async () => ok({ y: 0 }),
     });
     const result = await ep.invoke({ x: "nope" });
@@ -222,9 +247,11 @@ describe("createWorkflowEntrypoint", () => {
   it("converts thrown errors to programmer_error", async () => {
     const ep = createWorkflowEntrypoint({
       name: "demo",
+      ...makeEntrypointHarness(),
+      source: "harness",
+      runConfig: makeRunConfig("run_d"),
       inputSchema: InputSchema,
       outputSchema: OutputSchema,
-      agentRunId: AgentRunIdSchema.parse("run_d"),
       runFn: async () => {
         throw new Error("explode");
       },
@@ -239,9 +266,11 @@ describe("createWorkflowEntrypoint", () => {
   it("returns validation_error when output schema rejects runFn result", async () => {
     const ep = createWorkflowEntrypoint({
       name: "demo",
+      ...makeEntrypointHarness(),
+      source: "harness",
+      runConfig: makeRunConfig("run_e"),
       inputSchema: InputSchema,
       outputSchema: OutputSchema,
-      agentRunId: AgentRunIdSchema.parse("run_e"),
       runFn: async () => ok({ y: "not a number" } as unknown as { y: number }),
     });
     const result = await ep.invoke({ x: 1 });
@@ -254,9 +283,11 @@ describe("createWorkflowEntrypoint", () => {
   it("propagates runFn errors as-is", async () => {
     const ep = createWorkflowEntrypoint({
       name: "demo",
+      ...makeEntrypointHarness(),
+      source: "harness",
+      runConfig: makeRunConfig("run_f"),
       inputSchema: InputSchema,
       outputSchema: OutputSchema,
-      agentRunId: AgentRunIdSchema.parse("run_f"),
       runFn: async () =>
         err({
           kind: "tool_error",
@@ -270,5 +301,49 @@ describe("createWorkflowEntrypoint", () => {
     if (result.isErr()) {
       expect(result.error.kind).toBe("tool_error");
     }
+  });
+
+  it("appends run.started and run.completed lifecycle events", async () => {
+    const harness = makeEntrypointHarness();
+    const runConfig = makeRunConfig("run_g");
+    const ep = createWorkflowEntrypoint({
+      name: "demo",
+      ...harness,
+      source: "harness",
+      runConfig,
+      inputSchema: InputSchema,
+      outputSchema: OutputSchema,
+      runFn: async (input) => ok({ y: input.x + 1 }),
+    });
+    const result = await ep.invoke({ x: 1 });
+    expect(result.isOk()).toBe(true);
+    const events: string[] = [];
+    for await (const event of harness.ledger.read({ agentRunId: runConfig.agentRunId })) {
+      events.push(event.type);
+    }
+    expect(events).toEqual(["run.started", "run.completed"]);
+  });
+
+  it("appends run.failed on thrown errors", async () => {
+    const harness = makeEntrypointHarness();
+    const runConfig = makeRunConfig("run_h");
+    const ep = createWorkflowEntrypoint({
+      name: "demo",
+      ...harness,
+      source: "harness",
+      runConfig,
+      inputSchema: InputSchema,
+      outputSchema: OutputSchema,
+      runFn: async () => {
+        throw new Error("explode");
+      },
+    });
+    const result = await ep.invoke({ x: 1 });
+    expect(result.isErr()).toBe(true);
+    const events: string[] = [];
+    for await (const event of harness.ledger.read({ agentRunId: runConfig.agentRunId })) {
+      events.push(event.type);
+    }
+    expect(events).toEqual(["run.started", "run.failed"]);
   });
 });

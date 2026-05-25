@@ -21,13 +21,11 @@
 import { type Result, err, ok } from "neverthrow";
 import { z } from "zod";
 import type { HarnessError } from "../runtime/errors.js";
+import { redactValueForDisplay } from "../runtime/redaction.js";
 import { HookKindSchema, HookTokenSchema } from "./hook-token.js";
 
 const DEFAULT_MAX_DEPTH = 4;
 const DEFAULT_MAX_STRING_LEN = 200;
-// SECURITY: extended to cover real-world OAuth/HTTP secret-bearing field names.
-const SENSITIVE_KEY_PATTERN =
-  /token|secret|key|password|authorization|bearer|cookie|credential/i;
 
 const DecisionKindSchema = z.enum(["allow", "deny", "edit"]);
 
@@ -58,83 +56,12 @@ function normalizePath(path: ReadonlyArray<PropertyKey>): ReadonlyArray<string |
   return path.map((p) => (typeof p === "number" ? p : String(p)));
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  if (Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-function redactRecurse(
-  value: unknown,
-  depth: number,
-  maxDepth: number,
-  maxStringLen: number,
-  seen: WeakSet<object>,
-): unknown {
-  if (depth > maxDepth) {
-    return "<truncated:depth>";
-  }
-
-  if (value === null) {
-    return null;
-  }
-
-  const t = typeof value;
-  if (t === "string") {
-    const s = value as string;
-    if (s.length > maxStringLen) {
-      return `<truncated:${s.length}>`;
-    }
-    return s;
-  }
-  if (t === "number" || t === "boolean") {
-    return value;
-  }
-  if (t === "undefined") {
-    return undefined;
-  }
-
-  if (Array.isArray(value)) {
-    if (seen.has(value)) {
-      return "<circular>";
-    }
-    seen.add(value);
-    return value.map((item) =>
-      redactRecurse(item, depth + 1, maxDepth, maxStringLen, seen),
-    );
-  }
-
-  if (isPlainRecord(value)) {
-    if (seen.has(value)) {
-      return "<circular>";
-    }
-    seen.add(value);
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (SENSITIVE_KEY_PATTERN.test(k)) {
-        out[k] = "<redacted>";
-      } else {
-        out[k] = redactRecurse(v, depth + 1, maxDepth, maxStringLen, seen);
-      }
-    }
-    return out;
-  }
-
-  // Non-plain object (e.g. Date, Map, instance of a class). Stringify safely.
-  return "<unsupported>";
-}
-
 export function redactToolArgsForDisplay(
   args: unknown,
   maxDepth: number = DEFAULT_MAX_DEPTH,
   maxStringLen: number = DEFAULT_MAX_STRING_LEN,
 ): unknown {
-  return redactRecurse(args, 0, maxDepth, maxStringLen, new WeakSet<object>());
+  return redactValueForDisplay(args, { maxDepth, maxStringLen });
 }
 
 export interface BuildInterruptCreatedPayloadArgs {

@@ -121,6 +121,29 @@ describe("normalizeToolResult", () => {
     }
   });
 
+  it("redacts secret-looking values before inline model and UI exposure", async () => {
+    const ctx = buildCtx();
+    const raw = {
+      access_token: "ghp_abcdefghijklmnopqrstuvwxyz123456",
+      sessionId: "session-secret",
+      nested: { authorization: "Bearer abcdefghijklmnopqrstuvwxyz" },
+    };
+    const metadata = {
+      ...descriptorMetadata(),
+      resultPolicy: { inlinePreferred: true, redactionRules: ["sessionId"] },
+    };
+    const out = await normalizeToolResult({ raw, descriptor: metadata, ctx });
+    expect(out.isOk()).toBe(true);
+    if (out.isOk()) {
+      expect(out.value.modelVisible).toEqual({
+        access_token: "<redacted>",
+        sessionId: "<redacted>",
+        nested: { authorization: "<redacted>" },
+      });
+      expect(out.value.uiVisible).toEqual(out.value.modelVisible);
+    }
+  });
+
   it("always offloads Uint8Array binary with <binary:N bytes> preview", async () => {
     const ctx = buildCtx();
     const bytes = new Uint8Array([0, 1, 2, 3, 4]);

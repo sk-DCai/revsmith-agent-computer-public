@@ -17,6 +17,7 @@ function makeItem(id: string, kind = "message_timeline" as const): ProjectionQue
     itemId: id,
     itemKind: kind,
     agentRunId: RUN_ID,
+    seq: Number(id.charCodeAt(0)),
     payload: { id },
     enqueuedAt: FIXED_DATE,
   };
@@ -39,6 +40,14 @@ describe("ProjectionQueueItemSchema", () => {
   it("rejects empty itemId", () => {
     const parsed = ProjectionQueueItemSchema.safeParse({
       ...makeItem(""),
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects missing seq", () => {
+    const parsed = ProjectionQueueItemSchema.safeParse({
+      ...makeItem("a"),
+      seq: undefined,
     });
     expect(parsed.success).toBe(false);
   });
@@ -139,12 +148,25 @@ describe("createInMemoryProjectionQueue", () => {
     expect(seen2).toEqual(["b"]);
   });
 
+  it("dedupes queued items by agentRunId, seq, and kind", async () => {
+    const q = createInMemoryProjectionQueue();
+    await q.enqueue(makeItem("a"));
+    await q.enqueue({ ...makeItem("duplicate"), itemId: "duplicate", seq: 97 });
+    const seen: string[] = [];
+    await q.flush(async (items) => {
+      for (const item of items) seen.push(item.itemId);
+      return ok(undefined);
+    });
+    expect(seen).toEqual(["a"]);
+  });
+
   it("rejects invalid enqueue payloads with validation_error", async () => {
     const q = createInMemoryProjectionQueue();
     const bogus = {
       itemId: "",
       itemKind: "message_timeline",
       agentRunId: RUN_ID,
+      seq: 1,
       payload: {},
       enqueuedAt: FIXED_DATE,
     } as unknown as ProjectionQueueItem;

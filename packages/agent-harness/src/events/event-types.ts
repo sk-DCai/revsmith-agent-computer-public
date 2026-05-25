@@ -78,6 +78,24 @@ const TodoItemSchema = z.object({
 // result refs. We cap defensively at 256 chars; downstream phases tune this.
 const PreviewStringSchema = z.string().max(256);
 
+function boundedJsonSize(value: unknown, maxBytes: number): boolean {
+  try {
+    const json = JSON.stringify(value);
+    if (json === undefined) {
+      return true;
+    }
+    return new TextEncoder().encode(json).byteLength <= maxBytes;
+  } catch {
+    return false;
+  }
+}
+
+const DisplaySafePayloadSchema = z
+  .unknown()
+  .refine((value) => boundedJsonSize(value, 8192), {
+    message: "display-safe payload must be JSON-serializable and <= 8192 bytes",
+  });
+
 // --- run lifecycle ------------------------------------------------------------
 
 export const RunStartedPayloadSchema = z.object({
@@ -138,7 +156,7 @@ const ToolCallIdSchema = z.string().min(1).max(256);
 export const ToolStartedPayloadSchema = z.object({
   toolName: z.string().min(1).max(128),
   toolCallId: ToolCallIdSchema,
-  argsRedacted: z.unknown(),
+  argsRedacted: DisplaySafePayloadSchema,
 });
 
 export const ToolOutputPayloadSchema = z.object({
@@ -166,7 +184,7 @@ export const ToolFailedPayloadSchema = z.object({
 export const ApprovalRequestedPayloadSchema = z.object({
   interruptId: z.string().min(1),
   approvalRef: z.string().min(1),
-  summary: z.string(),
+  summary: z.string().max(2000),
 });
 
 export const ApprovalResolvedPayloadSchema = z.object({
@@ -181,7 +199,7 @@ export const InterruptCreatedPayloadSchema = z.object({
   interruptId: z.string().min(1),
   kind: InterruptKindSchema,
   hookToken: z.string().min(1),
-  displaySafePayload: z.unknown(),
+  displaySafePayload: DisplaySafePayloadSchema,
 });
 
 export const InterruptResumedPayloadSchema = z.object({

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sanitizeErrorMessage } from "./redaction.js";
 
 const VendorErrorSchema = z.object({
   kind: z.literal("vendor_error"),
@@ -57,17 +58,20 @@ export type HarnessError = z.infer<typeof HarnessErrorSchema>;
 export function toHarnessError(value: unknown): HarnessError {
   const parsed = HarnessErrorSchema.safeParse(value);
   if (parsed.success) {
-    return parsed.data;
+    const error = parsed.data;
+    if ("message" in error) {
+      return { ...error, message: sanitizeErrorMessage(error.message) };
+    }
+    return error;
   }
   if (value instanceof Error) {
     return {
       kind: "programmer_error",
-      message: value.message,
-      stack: value.stack,
+      message: sanitizeErrorMessage(value.message),
     };
   }
   return {
     kind: "programmer_error",
-    message: String(value),
+    message: sanitizeErrorMessage(value),
   };
 }

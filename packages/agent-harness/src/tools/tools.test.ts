@@ -328,4 +328,45 @@ describe("executeTool", () => {
     expect(s0).toBeLessThan(s1);
     expect(s1).toBeLessThan(s2);
   });
+
+  it("emits result-ref.created before completing offloaded output", async () => {
+    const ctx = buildCtx();
+    const reg = createInMemoryToolRegistry();
+    const built = buildToolDescriptor<{ value: string }, string>({
+      name: "large_output_tool",
+      description: "returns a large output",
+      approvalRef: "approval:default",
+      runtimeLocation: "workflow_step",
+      display: { title: "Large", category: "test", cardKind: "generic" },
+      resultPolicy: { inlinePreferred: true, redactionRules: [] },
+      inputSchema: z.object({ value: z.string() }),
+      outputSchema: z.string(),
+    });
+    if (built.isErr()) throw new Error("descriptor build failed");
+    const adapter: ToolAdapter<{ value: string }, string> = async () =>
+      ok("x".repeat(10_000));
+    reg.register({ descriptor: built.value, adapter });
+
+    const out = await executeTool({
+      call: {
+        toolCallId: "tc_1",
+        toolName: "large_output_tool",
+        input: { value: "x" },
+      },
+      registry: reg,
+      ctx,
+    });
+    expect(out.isOk()).toBe(true);
+
+    const events: string[] = [];
+    for await (const ev of ctx.ledger.read({ agentRunId: RUN_ID })) {
+      events.push(ev.type);
+    }
+    expect(events).toEqual([
+      "tool.started",
+      "result-ref.created",
+      "tool.output",
+      "tool.completed",
+    ]);
+  });
 });

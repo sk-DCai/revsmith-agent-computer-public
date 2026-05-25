@@ -39,7 +39,6 @@ export {
 export {
   type CreateWorkflowEntrypointOptions,
   createWorkflowEntrypoint,
-  type EmitEventFn,
   type WorkflowEntrypoint,
   type WorkflowEntrypointContext,
 } from "./runtime/workflow-entrypoint.js";

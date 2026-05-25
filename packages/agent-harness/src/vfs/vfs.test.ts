@@ -67,6 +67,46 @@ describe("createCompositeBackend", () => {
       expect(out.error.kind).toBe("validation_error");
     }
   });
+
+  it("rejects traversal before dispatching to a routed backend", async () => {
+    let calls = 0;
+    const backend: VfsBackend = {
+      async ls() {
+        calls += 1;
+        return ok({ entries: [] });
+      },
+      async read() {
+        calls += 1;
+        return ok({ path: "/workspace/file.txt", byteSize: 0 });
+      },
+      async write() {
+        calls += 1;
+        return ok(undefined);
+      },
+      async edit() {
+        calls += 1;
+        return ok(undefined);
+      },
+      async glob() {
+        calls += 1;
+        return ok({ paths: [], truncated: false });
+      },
+      async grep() {
+        calls += 1;
+        return ok({ hits: [], truncated: false });
+      },
+    };
+    const composite = createCompositeBackend({ "/workspace": backend });
+    const read = await composite.read("/workspace/../../.ssh/id_rsa");
+    const write = await composite.write({
+      path: "/workspace/../secret",
+      bytes: new Uint8Array(),
+      exclusive: false,
+    });
+    expect(read.isErr()).toBe(true);
+    expect(write.isErr()).toBe(true);
+    expect(calls).toBe(0);
+  });
 });
 
 describe("createNoopVfsBackend", () => {

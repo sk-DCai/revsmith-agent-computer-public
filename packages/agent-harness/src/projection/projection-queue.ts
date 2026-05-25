@@ -26,6 +26,8 @@ export const ProjectionQueueItemSchema = z.object({
   itemId: z.string().min(1),
   itemKind: ProjectionItemKindSchema,
   agentRunId: AgentRunIdSchema,
+  seq: z.number().int().positive(),
+  idempotencyKey: z.string().min(1).optional(),
   payload: z.unknown(),
   enqueuedAt: z.string().datetime(),
 });
@@ -55,6 +57,10 @@ export interface ProjectionQueuePort {
 
 const DEFAULT_MAX_BATCH = 100;
 
+function projectionIdempotencyKey(item: ProjectionQueueItem): string {
+  return item.idempotencyKey ?? `${item.agentRunId}:${item.seq}:${item.itemKind}`;
+}
+
 function normalizePath(
   path: ReadonlyArray<PropertyKey>,
 ): ReadonlyArray<string | number> {
@@ -70,6 +76,7 @@ function normalizePath(
 export function createInMemoryProjectionQueue(): ProjectionQueuePort {
   // Mutable internal array; external readers never see this reference.
   const items: ProjectionQueueItem[] = [];
+  const queuedKeys = new Set<string>();
 
   return {
     async enqueue(
@@ -84,7 +91,12 @@ export function createInMemoryProjectionQueue(): ProjectionQueuePort {
           message: first ? first.message : "invalid projection queue item",
         });
       }
-      items.push(parsed.data);
+      const key = projectionIdempotencyKey(parsed.data);
+      if (queuedKeys.has(key)) {
+        return ok(undefined);
+      }
+      queuedKeys.add(key);
+      items.push({ ...parsed.data, idempotencyKey: key });
       return ok(undefined);
     },
     async flush(
@@ -111,6 +123,9 @@ export function createInMemoryProjectionQueue(): ProjectionQueuePort {
       // Remove only the flushed batch (preserves FIFO order for subsequent
       // enqueues that may have happened concurrently).
       items.splice(0, batch.length);
+      for (const item of batch) {
+        queuedKeys.delete(projectionIdempotencyKey(item));
+      }
       return ok({ flushed: batch.length, failed: 0 });
     },
   };

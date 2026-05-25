@@ -26,6 +26,7 @@ import { type Result, err, ok } from "neverthrow";
 import type { UIMessageChunk } from "ai";
 import { toHarnessError } from "../runtime/errors.js";
 import type { HarnessError } from "../runtime/errors.js";
+import { redactTextForDisplay, redactValueForDisplay } from "../runtime/redaction.js";
 import type { TimelineEvent } from "./timeline-event.js";
 
 // Bound preview text on stream-side so we don't push unbounded tool output
@@ -33,7 +34,10 @@ import type { TimelineEvent } from "./timeline-event.js";
 const PREVIEW_MAX_LEN = 256;
 
 function clipPreview(value: string): string {
-  return value.length > PREVIEW_MAX_LEN ? value.slice(0, PREVIEW_MAX_LEN) : value;
+  const redacted = redactTextForDisplay(value, PREVIEW_MAX_LEN);
+  return redacted.length > PREVIEW_MAX_LEN
+    ? redacted.slice(0, PREVIEW_MAX_LEN)
+    : redacted;
 }
 
 function stringifyForPreview(value: unknown): string {
@@ -41,7 +45,7 @@ function stringifyForPreview(value: unknown): string {
     return clipPreview(value);
   }
   try {
-    return clipPreview(JSON.stringify(value) ?? "");
+    return clipPreview(JSON.stringify(redactValueForDisplay(value)) ?? "");
   } catch {
     return "";
   }
@@ -122,7 +126,7 @@ export function adaptAiSdkUiChunk(
           kind: "tool-call.started",
           toolCallId: chunk.toolCallId,
           toolName: chunk.toolName,
-          argsRedacted: chunk.input,
+          argsRedacted: redactValueForDisplay(chunk.input),
         },
       ]);
     }
@@ -132,7 +136,7 @@ export function adaptAiSdkUiChunk(
           kind: "tool-output.failed",
           toolCallId: chunk.toolCallId,
           code: "tool_input_error",
-          message: chunk.errorText,
+          message: redactTextForDisplay(chunk.errorText),
         },
       ]);
     }
@@ -167,7 +171,7 @@ export function adaptAiSdkUiChunk(
           kind: "tool-output.failed",
           toolCallId: chunk.toolCallId,
           code: "tool_output_error",
-          message: chunk.errorText,
+          message: redactTextForDisplay(chunk.errorText),
         },
       ]);
     }
@@ -227,7 +231,7 @@ export function adaptAiSdkUiChunk(
           error: toHarnessError({
             kind: "vendor_error",
             vendor: "ai_sdk",
-            message: chunk.errorText,
+            message: redactTextForDisplay(chunk.errorText),
           }),
         },
       ]);

@@ -32,7 +32,9 @@ import { appendRunEvent } from "../events/append-run-event.js";
 import { assertNotCancelled } from "../hooks/cancellation-conventions.js";
 import { redactToolArgsForDisplay } from "../hooks/interrupt-envelope.js";
 import { type HarnessError, toHarnessError } from "../runtime/errors.js";
+import { sanitizeErrorMessage } from "../runtime/redaction.js";
 import { normalizeToolResult } from "./result-normalizer.js";
+import type { NormalizedResultRef } from "./result-normalizer.js";
 import type { ToolRegistry } from "./registry.js";
 import type { ToolDescriptor } from "./tool-contract.js";
 import {
@@ -92,6 +94,7 @@ async function appendToolFailed(
   code: string,
   message: string,
 ): Promise<void> {
+  const safeMessage = sanitizeErrorMessage(message);
   await appendRunEvent({
     ledger: ctx.ledger,
     allocator: ctx.allocator,
@@ -100,7 +103,31 @@ async function appendToolFailed(
       agentRunId: ctx.agentRunId,
       data: {
         type: "tool.failed",
-        payload: { toolCallId, code, message },
+        payload: { toolCallId, code, message: safeMessage },
+      },
+    },
+  });
+}
+
+async function appendResultRefCreated(
+  ctx: ToolExecutionContext,
+  ref: NormalizedResultRef,
+): Promise<void> {
+  await appendRunEvent({
+    ledger: ctx.ledger,
+    allocator: ctx.allocator,
+    source: ctx.source,
+    partial: {
+      agentRunId: ctx.agentRunId,
+      data: {
+        type: "result-ref.created",
+        payload: {
+          refId: ref.refId,
+          storage: { kind: ref.storageKind },
+          ...(ref.previewBytes === undefined
+            ? {}
+            : { previewBytes: ref.previewBytes }),
+        },
       },
     },
   });
@@ -249,7 +276,7 @@ export async function executeTool(
       args.ctx,
       call.toolCallId,
       toolErr.code,
-      toolErr.message,
+      sanitizeErrorMessage(toolErr.message),
     );
     const envelope: ToolResultEnvelope = {
       outcome: "error",
@@ -303,6 +330,9 @@ export async function executeTool(
 
   // 10) Append tool.output + tool.completed.
   const durationMs = nowMs() - startedAt;
+  for (const ref of normalized.value.refs) {
+    await appendResultRefCreated(args.ctx, ref);
+  }
   await appendToolOutput(
     args.ctx,
     call.toolCallId,

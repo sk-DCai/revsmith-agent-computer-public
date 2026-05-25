@@ -19,6 +19,7 @@
 
 import { type Result, err, ok } from "neverthrow";
 import type { HarnessError } from "../runtime/errors.js";
+import { redactTextForDisplay, redactValueForDisplay } from "../runtime/redaction.js";
 import type { ToolDescriptorMetadata } from "./tool-contract.js";
 import type { ToolExecutionContext } from "./tool-execution-context.js";
 
@@ -43,10 +44,16 @@ export const DEFAULT_NORMALIZER_LIMITS: NormalizerLimits = {
 
 export type NormalizerPreviewKind = "text" | "binary" | "struct";
 
+export interface NormalizedResultRef {
+  readonly refId: string;
+  readonly storageKind: "local_state" | "convex_storage" | "cloud_blob" | "desktop_file";
+  readonly previewBytes?: number;
+}
+
 export interface NormalizedToolResult {
   readonly modelVisible: unknown;
   readonly uiVisible: unknown;
-  readonly refs: ReadonlyArray<{ refId: string }>;
+  readonly refs: ReadonlyArray<NormalizedResultRef>;
   readonly preview: string;
   readonly previewKind: NormalizerPreviewKind;
 }
@@ -131,6 +138,58 @@ function compactStructSummary(
   return { summary: out, truncated: true };
 }
 
+function isRecordForRedaction(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value);
+}
+
+function redactPolicyRules(
+  value: unknown,
+  rules: ReadonlyArray<string>,
+  seen: WeakSet<object> = new WeakSet<object>(),
+): unknown {
+  if (rules.length === 0 || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) {
+    return "<circular>";
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactPolicyRules(item, rules, seen));
+  }
+  if (!isRecordForRedaction(value)) {
+    return value;
+  }
+  const normalizedRules = new Set(rules.map((rule) => rule.toLowerCase()));
+  const out: Record<string, unknown> = {};
+  for (const [key, nested] of Object.entries(value)) {
+    out[key] = normalizedRules.has(key.toLowerCase())
+      ? "<redacted>"
+      : redactPolicyRules(nested, rules, seen);
+  }
+  return out;
+}
+
+function applyRedactionPolicy(
+  value: unknown,
+  descriptor: ToolDescriptorMetadata,
+): unknown {
+  return redactValueForDisplay(
+    redactPolicyRules(value, descriptor.resultPolicy.redactionRules),
+  );
+}
+
+function safeStringOutput(
+  value: string,
+  _descriptor: ToolDescriptorMetadata,
+): string {
+  return redactTextForDisplay(value, MAX_INLINE_TEXT_BYTES);
+}
+
+function safePreviewText(value: string, maxBytes: number): string {
+  return truncateByBytes(redactTextForDisplay(value, maxBytes), maxBytes);
+}
+
 /**
  * Normalize the raw output of a tool adapter. The only side effect is
  * `ctx.resultRefStore.create(...)` when the output exceeds an inline limit.
@@ -141,6 +200,7 @@ export async function normalizeToolResult(
 ): Promise<Result<NormalizedToolResult, HarnessError>> {
   const limits = resolveLimits(args.limits);
   const { raw, ctx, descriptor } = args;
+  const redactedRaw = applyRedactionPolicy(raw, descriptor);
 
   // null / undefined -> empty inline result, no refs.
   if (raw === null || raw === undefined) {
@@ -172,7 +232,13 @@ export async function normalizeToolResult(
     return ok({
       modelVisible: preview,
       uiVisible: preview,
-      refs: [{ refId: created.value.refId }],
+      refs: [
+        {
+          refId: created.value.refId,
+          storageKind: "local_state",
+          previewBytes: utf8ByteLength(preview),
+        },
+      ],
       preview,
       previewKind: "binary",
     });
@@ -181,18 +247,19 @@ export async function normalizeToolResult(
   // string
   if (typeof raw === "string") {
     const byteLen = utf8ByteLength(raw);
+    const safeRaw = safeStringOutput(raw, descriptor);
     if (byteLen <= limits.maxInlineTextBytes) {
-      const previewText = truncateByBytes(raw, limits.maxPreviewTextBytes);
+      const previewText = safePreviewText(raw, limits.maxPreviewTextBytes);
       return ok({
-        modelVisible: raw,
-        uiVisible: raw,
+        modelVisible: safeRaw,
+        uiVisible: safeRaw,
         refs: [],
         preview: previewText,
         previewKind: "text",
       });
     }
-    const truncatedModel = truncateByBytes(raw, limits.maxInlineTextBytes);
-    const previewText = truncateByBytes(raw, limits.maxPreviewTextBytes);
+    const truncatedModel = truncateByBytes(safeRaw, limits.maxInlineTextBytes);
+    const previewText = safePreviewText(raw, limits.maxPreviewTextBytes);
     const created = await ctx.resultRefStore.create({
       kind: "local_state",
       contentType: "text/plain",
@@ -208,7 +275,13 @@ export async function normalizeToolResult(
     return ok({
       modelVisible: truncatedModel,
       uiVisible: previewText,
-      refs: [{ refId: created.value.refId }],
+      refs: [
+        {
+          refId: created.value.refId,
+          storageKind: "local_state",
+          previewBytes: utf8ByteLength(previewText),
+        },
+      ],
       preview: previewText,
       previewKind: "text",
     });
@@ -216,23 +289,25 @@ export async function normalizeToolResult(
 
   // plain object -> by-field cap. Also offload when JSON byteSize is large.
   if (isPlainObject(raw)) {
-    const keys = Object.keys(raw);
+    const safeObject = isPlainObject(redactedRaw) ? redactedRaw : {};
+    const keys = Object.keys(safeObject);
     const json = JSON.stringify(raw) ?? "";
     const byteLen = utf8ByteLength(json);
     const overFields = keys.length > limits.maxInlineStructFields;
     const overBytes = byteLen > limits.lossyTruncationThresholdBytes;
     if (!overFields && !overBytes) {
-      const previewText = truncateByBytes(json, limits.maxPreviewTextBytes);
+      const safeJson = JSON.stringify(safeObject) ?? "";
+      const previewText = truncateByBytes(safeJson, limits.maxPreviewTextBytes);
       return ok({
-        modelVisible: raw,
-        uiVisible: raw,
+        modelVisible: safeObject,
+        uiVisible: safeObject,
         refs: [],
         preview: previewText,
         previewKind: "struct",
       });
     }
     const { summary } = compactStructSummary(
-      raw,
+      safeObject,
       limits.maxInlineStructFields,
     );
     const summaryJson = JSON.stringify(summary) ?? "";
@@ -264,7 +339,13 @@ export async function normalizeToolResult(
     return ok({
       modelVisible,
       uiVisible,
-      refs: [{ refId: created.value.refId }],
+      refs: [
+        {
+          refId: created.value.refId,
+          storageKind: "local_state",
+          previewBytes: utf8ByteLength(previewText),
+        },
+      ],
       preview: previewText,
       previewKind: "struct",
     });
@@ -273,18 +354,19 @@ export async function normalizeToolResult(
   // Arrays + everything else (numbers, booleans, non-plain objects) -> inline
   // when the serialized form fits, else offload as JSON.
   const json = JSON.stringify(raw) ?? "";
+  const safeJson = JSON.stringify(redactedRaw) ?? "";
   const byteLen = utf8ByteLength(json);
   if (byteLen <= limits.maxInlineTextBytes) {
-    const previewText = truncateByBytes(json, limits.maxPreviewTextBytes);
+    const previewText = truncateByBytes(safeJson, limits.maxPreviewTextBytes);
     return ok({
-      modelVisible: raw,
-      uiVisible: raw,
+      modelVisible: redactedRaw,
+      uiVisible: redactedRaw,
       refs: [],
       preview: previewText,
       previewKind: typeof raw === "object" ? "struct" : "text",
     });
   }
-  const previewText = truncateByBytes(json, limits.maxPreviewTextBytes);
+  const previewText = truncateByBytes(safeJson, limits.maxPreviewTextBytes);
   const created = await ctx.resultRefStore.create({
     kind: "local_state",
     contentType: "application/json",
@@ -300,7 +382,13 @@ export async function normalizeToolResult(
   return ok({
     modelVisible: previewText,
     uiVisible: previewText,
-    refs: [{ refId: created.value.refId }],
+    refs: [
+      {
+        refId: created.value.refId,
+        storageKind: "local_state",
+        previewBytes: utf8ByteLength(previewText),
+      },
+    ],
     preview: previewText,
     previewKind: "struct",
   });

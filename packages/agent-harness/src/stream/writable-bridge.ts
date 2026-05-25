@@ -1,11 +1,9 @@
 // pipeDurableAgentStreamToLedger wires a DurableAgent.stream() writable into
 // the harness event ledger without losing UI fidelity.
 //
-// Ordering contract: the upstream UIMessageChunk is forwarded to `downstream`
-// FIRST, then we adapt the chunk to TimelineEvent[] and append to the ledger.
-// Rationale: UI snappiness comes first; a slow or failing ledger must not
-// stall downstream delivery. Ledger failures are surfaced on the `done`
-// promise.
+// Ordering contract: persisted events are appended to the local ledger before
+// the upstream UIMessageChunk is forwarded to `downstream`. This keeps the
+// UI/projection stream replayable after a process crash.
 //
 // Why a TransformStream (vs a manual WritableStream shim): TransformStream
 // composes naturally with `pipeTo()`/`pipeThrough()` and keeps backpressure
@@ -26,7 +24,6 @@ import type { LocalEventLedger } from "../events/local-event-ledger.js";
 import type { HarnessError } from "../runtime/errors.js";
 import { toHarnessError } from "../runtime/errors.js";
 import type { AgentRunId, WorkflowRunId } from "../runtime/run-config.js";
-import { redactToolArgsForDisplay } from "../hooks/interrupt-envelope.js";
 import { adaptAiSdkUiChunk } from "./ai-sdk-stream.js";
 import type { TimelineEvent } from "./timeline-event.js";
 
@@ -73,55 +70,12 @@ function timelineToAgentEvents(
     case "text.completed": {
       return null;
     }
-    case "tool-call.delta": {
-      return null;
-    }
-    case "tool-call.started": {
-      // SECURITY: AI SDK `tool-input-available` chunks carry the raw model
-      // arguments. The streaming path lands them here unredacted. Run the
-      // same redactor the non-streaming `executeTool` uses before they enter
-      // the event ledger so secrets/tokens/long strings never reach the
-      // durable log.
-      return {
-        type: "tool.started",
-        payload: {
-          toolName: event.toolName,
-          toolCallId: event.toolCallId,
-          argsRedacted: redactToolArgsForDisplay(event.argsRedacted),
-        },
-      };
-    }
-    case "tool-output.delta": {
-      return {
-        type: "tool.output",
-        payload: {
-          toolCallId: event.toolCallId,
-          previewKind: event.previewKind,
-          preview: event.preview.length > 256
-            ? event.preview.slice(0, 256)
-            : event.preview,
-        },
-      };
-    }
-    case "tool-output.completed": {
-      return {
-        type: "tool.completed",
-        payload: {
-          toolCallId: event.toolCallId,
-          durationMs: 0,
-          resultRefIds: event.resultRefIds,
-        },
-      };
-    }
+    case "tool-call.delta":
+    case "tool-call.started":
+    case "tool-output.delta":
+    case "tool-output.completed":
     case "tool-output.failed": {
-      return {
-        type: "tool.failed",
-        payload: {
-          toolCallId: event.toolCallId,
-          code: event.code,
-          message: event.message,
-        },
-      };
+      return null;
     }
     case "finish": {
       return {
@@ -149,7 +103,6 @@ export function pipeDurableAgentStreamToLedger(
 ): PipeDurableAgentStreamToLedgerResult {
   const downstreamWriter = args.downstream.getWriter();
   let firstLedgerError: HarnessError | null = null;
-  const ledgerPromises: Promise<void>[] = [];
 
   const recordLedger = async (chunk: UIMessageChunk): Promise<void> => {
     const adapted = adaptAiSdkUiChunk(chunk);
@@ -193,15 +146,13 @@ export function pipeDurableAgentStreamToLedger(
 
   const writable = new WritableStream<UIMessageChunk>({
     async write(chunk: UIMessageChunk): Promise<void> {
-      // Forward downstream FIRST; the UI cannot wait on a slow ledger.
+      await recordLedger(chunk);
+      if (firstLedgerError !== null) {
+        throw firstLedgerError;
+      }
       await downstreamWriter.write(chunk);
-      // Record-to-ledger runs as a tracked promise so close() can await all
-      // outstanding work without blocking forwarding order.
-      const ledgerWork = recordLedger(chunk);
-      ledgerPromises.push(ledgerWork);
     },
     async close(): Promise<void> {
-      await Promise.all(ledgerPromises);
       await downstreamWriter.close();
     },
     async abort(reason: unknown): Promise<void> {

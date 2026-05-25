@@ -8,7 +8,7 @@
 // supplied path. If no route matches, return `validation_error` so the caller
 // can surface a typed boundary failure instead of throwing.
 
-import { type Result, err } from "neverthrow";
+import { type Result, err, ok } from "neverthrow";
 import type { HarnessError } from "../runtime/errors.js";
 import {
   type EditInput,
@@ -18,9 +18,35 @@ import {
   type GrepResult,
   type LsResult,
   type ReadResult,
+  EditInputSchema,
+  GlobInputSchema,
+  GrepInputSchema,
   type VfsBackend,
+  VfsPathSchema,
   type WriteInput,
+  WriteInputSchema,
 } from "./protocol.js";
+
+function validationError(path: string, message: string): HarnessError {
+  return {
+    kind: "validation_error",
+    path: [path],
+    message,
+  };
+}
+
+function parsePath(path: string): Result<string, HarnessError> {
+  const parsed = VfsPathSchema.safeParse(path);
+  if (!parsed.success) {
+    return err(
+      validationError(
+        "path",
+        parsed.error.issues[0]?.message ?? "invalid VFS path",
+      ),
+    );
+  }
+  return ok(parsed.data);
+}
 
 function pickRoute(
   routes: Readonly<Record<string, VfsBackend>>,
@@ -55,50 +81,90 @@ export function createCompositeBackend(
 ): VfsBackend {
   return {
     async ls(path: string): Promise<Result<LsResult, HarnessError>> {
-      const picked = pickRoute(routes, path);
+      const parsedPath = parsePath(path);
+      if (parsedPath.isErr()) return err(parsedPath.error);
+      const picked = pickRoute(routes, parsedPath.value);
       if (picked === undefined) {
-        return err(unroutedError(path));
+        return err(unroutedError(parsedPath.value));
       }
-      return picked.backend.ls(path);
+      return picked.backend.ls(parsedPath.value);
     },
     async read(path: string): Promise<Result<ReadResult, HarnessError>> {
-      const picked = pickRoute(routes, path);
+      const parsedPath = parsePath(path);
+      if (parsedPath.isErr()) return err(parsedPath.error);
+      const picked = pickRoute(routes, parsedPath.value);
       if (picked === undefined) {
-        return err(unroutedError(path));
+        return err(unroutedError(parsedPath.value));
       }
-      return picked.backend.read(path);
+      return picked.backend.read(parsedPath.value);
     },
     async write(input: WriteInput): Promise<Result<void, HarnessError>> {
-      const picked = pickRoute(routes, input.path);
-      if (picked === undefined) {
-        return err(unroutedError(input.path));
+      const parsed = WriteInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return err(
+          validationError(
+            "input",
+            parsed.error.issues[0]?.message ?? "invalid VFS write input",
+          ),
+        );
       }
-      return picked.backend.write(input);
+      const picked = pickRoute(routes, parsed.data.path);
+      if (picked === undefined) {
+        return err(unroutedError(parsed.data.path));
+      }
+      return picked.backend.write(parsed.data);
     },
     async edit(input: EditInput): Promise<Result<void, HarnessError>> {
-      const picked = pickRoute(routes, input.path);
-      if (picked === undefined) {
-        return err(unroutedError(input.path));
+      const parsed = EditInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return err(
+          validationError(
+            "input",
+            parsed.error.issues[0]?.message ?? "invalid VFS edit input",
+          ),
+        );
       }
-      return picked.backend.edit(input);
+      const picked = pickRoute(routes, parsed.data.path);
+      if (picked === undefined) {
+        return err(unroutedError(parsed.data.path));
+      }
+      return picked.backend.edit(parsed.data);
     },
     async glob(
       input: GlobInput,
     ): Promise<Result<GlobResult, HarnessError>> {
-      const picked = pickRoute(routes, input.base);
-      if (picked === undefined) {
-        return err(unroutedError(input.base));
+      const parsed = GlobInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return err(
+          validationError(
+            "input",
+            parsed.error.issues[0]?.message ?? "invalid VFS glob input",
+          ),
+        );
       }
-      return picked.backend.glob(input);
+      const picked = pickRoute(routes, parsed.data.base);
+      if (picked === undefined) {
+        return err(unroutedError(parsed.data.base));
+      }
+      return picked.backend.glob(parsed.data);
     },
     async grep(
       input: GrepInput,
     ): Promise<Result<GrepResult, HarnessError>> {
-      const picked = pickRoute(routes, input.base);
-      if (picked === undefined) {
-        return err(unroutedError(input.base));
+      const parsed = GrepInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return err(
+          validationError(
+            "input",
+            parsed.error.issues[0]?.message ?? "invalid VFS grep input",
+          ),
+        );
       }
-      return picked.backend.grep(input);
+      const picked = pickRoute(routes, parsed.data.base);
+      if (picked === undefined) {
+        return err(unroutedError(parsed.data.base));
+      }
+      return picked.backend.grep(parsed.data);
     },
   };
 }
@@ -134,4 +200,3 @@ export function createNoopVfsBackend(): VfsBackend {
     },
   };
 }
-
