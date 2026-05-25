@@ -1,0 +1,136 @@
+// SqliteStore: thin primitive around `better-sqlite3` that keeps callers off
+// the concrete vendor class. Owns connection lifecycle, pragmas, and the
+// transaction wrapper. Port adapters (Chunks 3-6) build on this primitive.
+//
+// DP-05-a (LOCKED): pinned to `better-sqlite3` 12.x. No fallback adapter.
+// DP-05-f (LOCKED): every open applies `journal_mode=WAL`, `synchronous=NORMAL`,
+// `foreign_keys=ON`, `busy_timeout=5000`.
+// R7 (single-writer invariant): only the agent-host process opens this DB.
+// The Electron renderer process MUST NOT open it; multi-window setups still
+// share one agent-host child. Phase 14 must coordinate through agent-host IPC
+// if another process ever needs read access.
+// Note on async-ness: better-sqlite3 is synchronous; this module is
+// synchronous too. The `Promise` return type on the Phase 04 port interfaces
+// (LocalEventLedger, ProjectionQueuePort, ...) is a thin `async` wrapper
+// added by the port adapters in Chunks 3-6, not here.
+
+import fs from "node:fs";
+import path from "node:path";
+// Vendor default import: better-sqlite3 declares `export = Database` (CJS-style)
+// in @types/better-sqlite3. With `esModuleInterop` the default import is the
+// canonical shape. Biome's `noDefaultExport` rule (overrides on this package's
+// src) bans authoring default *exports*; it does not fire on default imports.
+import Database from "better-sqlite3";
+import { z } from "zod";
+import {
+  DEFAULT_LOCAL_STATE_FILENAME,
+  resolveDbPath,
+} from "./db-path.js";
+
+export const SqliteStoreOptionsSchema = z.object({
+  dir: z.string().min(1, "dir is required"),
+  filename: z.string().min(1).default(DEFAULT_LOCAL_STATE_FILENAME),
+  readonly: z.boolean().default(false),
+});
+
+export type SqliteStoreOptions = z.input<typeof SqliteStoreOptionsSchema>;
+
+// We re-expose the vendor Statement TYPE only - never the runtime class - so
+// later chunks (event ledger, ref store, etc.) can type their prepared
+// statements without taking a transitive runtime dep on the concrete vendor
+// surface. The `Database.Statement` namespace alias is from @types/better-sqlite3.
+export type Statement<
+  BindParameters extends unknown[] | object = unknown[],
+  Result = unknown,
+> = Database.Statement<BindParameters, Result>;
+
+export interface SqliteTx {
+  prepare<
+    BindParameters extends unknown[] | object = unknown[],
+    Result = unknown,
+  >(
+    sql: string,
+  ): Statement<BindParameters, Result>;
+  exec(sql: string): void;
+}
+
+export interface SqliteStore {
+  isOpen(): boolean;
+  /**
+   * Run `fn` inside a `BEGIN ... COMMIT`. Throws are propagated after rollback.
+   * better-sqlite3 transactions are synchronous; `fn` must not return a
+   * Promise — async work inside a transaction breaks atomicity.
+   */
+  transaction<T>(fn: (tx: SqliteTx) => T): T;
+  prepare<
+    BindParameters extends unknown[] | object = unknown[],
+    Result = unknown,
+  >(
+    sql: string,
+  ): Statement<BindParameters, Result>;
+  /** Execute one or more SQL statements outside any transaction. For migrations. */
+  exec(sql: string): void;
+  close(): void;
+}
+
+/**
+ * Open (or create) the local-state SQLite database at `<dir>/<filename>` and
+ * return a thin store wrapper. Idempotent under repeated callers as long as
+ * each call gets its own returned store; the underlying file is shared.
+ */
+export function createSqliteStore(options: SqliteStoreOptions): SqliteStore {
+  const parsed = SqliteStoreOptionsSchema.parse(options);
+  fs.mkdirSync(parsed.dir, { recursive: true });
+  const dbPath = resolveDbPath({ dir: parsed.dir, filename: parsed.filename });
+  // Ensure the parent dir of the filename exists too (in case filename has
+  // path separators, though the default does not).
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+  const db = new Database(dbPath, { readonly: parsed.readonly });
+
+  // DP-05-f: crash-recovery pragmas. Order matters for `journal_mode`: WAL must
+  // be set before the first write. `foreign_keys` must be reapplied per
+  // connection (SQLite default is OFF even though the schema declares them).
+  if (!parsed.readonly) {
+    db.pragma("journal_mode = WAL");
+  }
+  db.pragma("synchronous = NORMAL");
+  db.pragma("foreign_keys = ON");
+  db.pragma("busy_timeout = 5000");
+
+  let closed = false;
+
+  const tx: SqliteTx = {
+    prepare(sql) {
+      return db.prepare(sql);
+    },
+    exec(sql) {
+      db.exec(sql);
+    },
+  };
+
+  return {
+    isOpen(): boolean {
+      // db.open flips to false on close() per better-sqlite3 docs.
+      return !closed && db.open;
+    },
+    transaction<T>(fn: (handle: SqliteTx) => T): T {
+      const runner = db.transaction((): T => fn(tx));
+      return runner();
+    },
+    prepare<
+      BindParameters extends unknown[] | object = unknown[],
+      Result = unknown,
+    >(sql: string): Statement<BindParameters, Result> {
+      return db.prepare<BindParameters, Result>(sql);
+    },
+    exec(sql: string): void {
+      db.exec(sql);
+    },
+    close(): void {
+      if (closed) return;
+      closed = true;
+      db.close();
+    },
+  };
+}
