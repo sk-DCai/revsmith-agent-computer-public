@@ -29,6 +29,7 @@
 
 import { type Result, err, ok } from "neverthrow";
 import type { HarnessError } from "../../runtime/errors.js";
+import type { BodyEncryptionAdapter } from "../encryption.js";
 import type {
   PreviewCachePort,
   PreviewCachePutArgs,
@@ -37,13 +38,10 @@ import type {
 import { toStorageHarnessError } from "./errors.js";
 import type { SqliteStore, SqliteTx } from "./sqlite-store.js";
 
-// TODO Chunk 7: replace this local declaration with the canonical export from
-// `local-state/encryption.ts`. The shape must stay identical so the swap is a
-// pure import change — no call-site edits in this file.
-export interface BodyEncryptionAdapter {
-  seal(plaintext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-  open(ciphertext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-}
+// Phase 05 Chunk 7: `BodyEncryptionAdapter` was previously declared locally
+// here with a `TODO Chunk 7` marker; it now imports the canonical type from
+// `../encryption.js`. No behavior change — the shape is identical.
+export type { BodyEncryptionAdapter };
 
 export const PREVIEW_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB
 export const PREVIEW_CACHE_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7d

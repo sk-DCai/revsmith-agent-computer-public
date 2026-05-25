@@ -333,6 +333,43 @@ export {
   type ReplaySnapshotValue,
 } from "./local-state/local-state-port.js";
 
+// Local State — SQLite implementations (Phase 05)
+export {
+  closeSqliteLocalState,
+  createSqliteLocalState,
+  type SqliteLocalState,
+  type SqliteLocalStateOptions,
+  SqliteLocalStateOptionsSchema,
+} from "./local-state/local-state-port.js";
+
+export { LOCAL_STATE_SCHEMA_VERSION } from "./local-state/sqlite/migrations/index.js";
+
+// Encryption (Phase 05)
+export {
+  type BodyEncryptionAdapter,
+  createAesGcmAdapter,
+  createEnvKeyProvider,
+  ENCRYPTION_HEADER_VERSION,
+  type KeyProvider,
+} from "./local-state/encryption.js";
+
+// Retention (Phase 05)
+export {
+  applyRetention,
+  createRetentionRunner,
+  DEFAULT_RETENTION_POLICY,
+  PREVIEW_CACHE_DEFAULT_TTL_MS,
+  PREVIEW_CACHE_MAX_BYTES,
+  REPLAY_SNAPSHOTS_KEEP_PER_RUN,
+  type RetentionAuditEntry,
+  RetentionAuditEntrySchema,
+  type RetentionClass,
+  RetentionClassSchema,
+  type RetentionPolicy,
+  RetentionPolicySchema,
+  type RetentionRunnerPort,
+} from "./local-state/retention.js";
+
 // Projection
 export {
   createInMemoryProjectionQueue,

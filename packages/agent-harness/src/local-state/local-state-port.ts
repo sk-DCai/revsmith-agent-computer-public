@@ -19,6 +19,7 @@ import type { ProjectionQueuePort } from "../projection/projection-queue.js";
 import type { HarnessError } from "../runtime/errors.js";
 import type { AgentRunId } from "../runtime/run-config.js";
 import type { ResultRefStore } from "../vfs/result-ref-types.js";
+import type { BodyEncryptionAdapter } from "./encryption.js";
 import { LOCAL_STATE_SCHEMA_VERSION, runMigrations } from "./sqlite/migrations/index.js";
 import { createSqliteEventLedger } from "./sqlite/sqlite-event-ledger.js";
 import { createSqlitePreviewCache } from "./sqlite/sqlite-preview-cache.js";
@@ -99,14 +100,12 @@ export interface LocalStatePort {
 // catching this exception should fail-stop with an install error, not a
 // runtime fallback.
 
-// Local declaration of the encryption adapter shape. Chunks 4 and 5 declare
-// the same structural interface in their own files; Chunk 7 will consolidate
-// all three into `local-state/encryption.ts` and re-import them. Keep this in
-// sync with the sibling declarations until the consolidation lands.
-export interface BodyEncryptionAdapter {
-  seal(plaintext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-  open(ciphertext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-}
+// Phase 05 Chunk 7: the encryption adapter shape was previously declared
+// locally in this file (and in `sqlite-ref-store.ts` / `sqlite-preview-cache.ts`).
+// Chunk 7 consolidated all three into `local-state/encryption.ts`; this file
+// re-exports the type so existing call sites compile unchanged. No behavior
+// change beyond the import swap.
+export type { BodyEncryptionAdapter };
 
 // Re-export so consumers (Chunk 7 `src/index.ts`) can pull the constant from
 // the aggregator module without reaching into `sqlite/migrations/index.ts`.
@@ -131,10 +130,24 @@ export type SqliteLocalStateOptions = z.infer<
  * Aggregator superset of `LocalStatePort` that adds the DB lifecycle method.
  * The Phase 04 `LocalStatePort` interface stays byte-stable; callers that want
  * to own the close lifecycle should accept `SqliteLocalState` directly.
+ *
+ * `__store` is intentionally exposed with a leading underscore as an
+ * internal-but-accessible handle used ONLY by retention and migration tooling
+ * inside this package (`local-state/retention.ts`). External callers MUST NOT
+ * touch it; future package boundaries may move it behind a dedicated maintenance
+ * port. The convention is: leading underscore = "open to in-package tooling,
+ * closed to product code." Phase 05 has exactly one in-package consumer
+ * (`createRetentionRunner`).
  */
 export interface SqliteLocalState extends LocalStatePort {
   /** Close the underlying SQLite store. Idempotent. */
   close(): void;
+  /**
+   * In-package access to the raw SqliteStore. Retention sweeps need bulk
+   * DELETE statements that the five port interfaces deliberately do not
+   * expose. Treat as private to `packages/agent-harness/src/local-state/`.
+   */
+  readonly __store: SqliteStore;
 }
 
 /**
@@ -195,6 +208,7 @@ export function createSqliteLocalState(
       // no-op there - so we forward unconditionally.
       store.close();
     },
+    __store: store,
   };
 }
 

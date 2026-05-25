@@ -33,16 +33,14 @@ import {
   type ResultRefStorage,
   type ResultRefStore,
 } from "../../vfs/result-ref-types.js";
+import type { BodyEncryptionAdapter } from "../encryption.js";
 import { toStorageHarnessError } from "./errors.js";
 import type { SqliteStore, SqliteTx } from "./sqlite-store.js";
 
-// TODO Chunk 7: replace this local declaration with the canonical export from
-// `local-state/encryption.ts`. The shape must stay identical so the swap is a
-// pure import change — no call-site edits in this file.
-export interface BodyEncryptionAdapter {
-  seal(plaintext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-  open(ciphertext: Uint8Array): Promise<Result<Uint8Array, HarnessError>>;
-}
+// Phase 05 Chunk 7: `BodyEncryptionAdapter` was previously declared locally
+// here with a `TODO Chunk 7` marker; it now imports the canonical type from
+// `../encryption.js`. No behavior change — the shape is identical.
+export type { BodyEncryptionAdapter };
 
 interface ResultRefBodyRow {
   readonly bytes: Buffer | Uint8Array;

@@ -1,0 +1,537 @@
+// Vitest suite for the retention runner (Phase 05 Chunk 7). Verifies:
+// - stream_ledger rows older than the cutoff are purged; younger rows survive
+// - shell_logs respect their own cutoff
+// - preview_cache: expired rows are purged; LRU sweep fires when over budget
+// - replay_snapshots: keep-top-N per run; the rest are purged
+// - result_ref_bodies: gated behind explicit `purgeResultRefBodies: true`,
+//   and even then only sweeps bodies whose parent ref has
+//   `local_body_deleted_at IS NOT NULL`
+// - durable metadata in `result_refs` is NEVER deleted (preserved as a sanity
+//   check after running with purgeResultRefBodies=true)
+// - every class run writes an `audit_purge_log` row with the rows-purged count
+// DP-05-e default policy mapping is exercised by the per-class control test.
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ok } from "neverthrow";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runMigrations } from "../sqlite/migrations/index.js";
+import {
+  type SqliteStore,
+  type SqliteTx,
+  createSqliteStore,
+} from "../sqlite/sqlite-store.js";
+import {
+  applyRetention,
+  createRetentionRunner,
+  DEFAULT_RETENTION_POLICY,
+  type RetentionAuditEntry,
+  RetentionPolicySchema,
+} from "../retention.js";
+
+let tmpDir: string;
+let store: SqliteStore;
+
+const NOW = new Date("2026-05-25T12:00:00.000Z");
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function isoDaysAgo(days: number): string {
+  return new Date(NOW.getTime() - days * DAY_MS).toISOString();
+}
+function isoMsAgo(ms: number): string {
+  return new Date(NOW.getTime() - ms).toISOString();
+}
+
+function insertEvent(args: {
+  agentRunId: string;
+  seq: number;
+  eventId: string;
+  createdAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<
+      [string, number, string, string, string, string, string],
+      unknown
+    >(
+      "INSERT INTO agent_run_events " +
+        "(agent_run_id, seq, event_id, type, source, created_at, payload_json) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    ins.run(
+      args.agentRunId,
+      args.seq,
+      args.eventId,
+      "message.created",
+      "harness",
+      args.createdAtIso,
+      "{}",
+    );
+  });
+}
+
+function insertShellLog(args: {
+  agentRunId: string;
+  seq: number;
+  createdAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<[string, string, number, string, string], unknown>(
+      "INSERT INTO shell_logs (log_id, agent_run_id, seq, created_at, payload_json) " +
+        "VALUES (?, ?, ?, ?, ?)",
+    );
+    ins.run(
+      `log_${args.agentRunId}_${args.seq}`,
+      args.agentRunId,
+      args.seq,
+      args.createdAtIso,
+      "{}",
+    );
+  });
+}
+
+function insertPreviewCacheRow(args: {
+  key: string;
+  bytes: Uint8Array;
+  expiresAtIso: string | null;
+  accessedAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<
+      [string, Uint8Array, string | null, string, number],
+      unknown
+    >(
+      "INSERT INTO preview_cache " +
+        "(cache_key, bytes, media_type, expires_at, accessed_at, byte_size) " +
+        "VALUES (?, ?, NULL, ?, ?, ?)",
+    );
+    ins.run(
+      args.key,
+      args.bytes,
+      args.expiresAtIso,
+      args.accessedAtIso,
+      args.bytes.byteLength,
+    );
+  });
+}
+
+function insertReplaySnapshot(args: {
+  agentRunId: string;
+  seq: number;
+  createdAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<[string, number, string, string], unknown>(
+      "INSERT INTO replay_snapshots (agent_run_id, seq, snapshot_json, created_at) " +
+        "VALUES (?, ?, ?, ?)",
+    );
+    ins.run(args.agentRunId, args.seq, JSON.stringify({}), args.createdAtIso);
+  });
+}
+
+function insertResultRef(args: {
+  refId: string;
+  agentRunId: string;
+  localBodyDeletedAtIso: string | null;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<
+      [string, string, string, string, string, string, string, string | null],
+      unknown
+    >(
+      "INSERT INTO result_refs " +
+        "(ref_id, agent_run_id, storage_kind, storage_json, " +
+        " preview_kind, redaction_status, provenance_json, " +
+        " promotion_state, created_at, local_body_deleted_at) " +
+        "VALUES (?, ?, 'local_state', ?, ?, 'none', ?, ?, ?, ?)",
+    );
+    ins.run(
+      args.refId,
+      args.agentRunId,
+      JSON.stringify({
+        kind: "local_state",
+        agentHostId: "test",
+        localRefId: args.refId,
+      }),
+      "text",
+      JSON.stringify({ createdAt: NOW.toISOString() }),
+      "local_only",
+      NOW.toISOString(),
+      args.localBodyDeletedAtIso,
+    );
+  });
+}
+
+function insertResultRefBody(args: {
+  refId: string;
+  bytes: Uint8Array;
+  writtenAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<[string, Uint8Array, string], unknown>(
+      "INSERT INTO result_ref_bodies (ref_id, bytes, written_at) VALUES (?, ?, ?)",
+    );
+    ins.run(args.refId, args.bytes, args.writtenAtIso);
+  });
+}
+
+function countRows(table: string): number {
+  const stmt = store.prepare<[], { c: number }>(
+    `SELECT COUNT(*) AS c FROM ${table}`,
+  );
+  return stmt.get()?.c ?? 0;
+}
+
+function auditByClass(entries: RetentionAuditEntry[], className: string) {
+  return entries.find((e) => e.className === className);
+}
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "revsmith-retention-"));
+  store = createSqliteStore({ dir: tmpDir });
+  const m = runMigrations(store);
+  if (m.isErr()) throw new Error(`migrate failed: ${JSON.stringify(m.error)}`);
+});
+
+afterEach(() => {
+  store.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("applyRetention - DEFAULT_RETENTION_POLICY shape", () => {
+  it("parses defaults equal to documented DP-05-e values", () => {
+    expect(DEFAULT_RETENTION_POLICY.streamLedgerDays).toBe(30);
+    expect(DEFAULT_RETENTION_POLICY.shellLogsDays).toBe(14);
+    expect(DEFAULT_RETENTION_POLICY.previewCacheTtlMs).toBe(7 * DAY_MS);
+    expect(DEFAULT_RETENTION_POLICY.previewCacheMaxBytes).toBe(
+      256 * 1024 * 1024,
+    );
+    expect(DEFAULT_RETENTION_POLICY.replaySnapshotsKeepPerRun).toBe(10);
+    expect(DEFAULT_RETENTION_POLICY.purgeResultRefBodies).toBe(false);
+  });
+});
+
+describe("applyRetention - stream_ledger purge", () => {
+  it("deletes rows older than streamLedgerDays; preserves newer rows", async () => {
+    insertEvent({
+      agentRunId: "run_old",
+      seq: 1,
+      eventId: "old_1",
+      createdAtIso: isoDaysAgo(45),
+    });
+    insertEvent({
+      agentRunId: "run_recent",
+      seq: 1,
+      eventId: "recent_1",
+      createdAtIso: isoDaysAgo(5),
+    });
+
+    const r = await applyRetention({ store, now: NOW });
+    expect(r.isOk()).toBe(true);
+    if (!r.isOk()) return;
+    const entry = auditByClass(r.value, "stream_ledger");
+    expect(entry?.rowsPurged).toBe(1);
+    expect(countRows("agent_run_events")).toBe(1);
+  });
+
+  it("honors a per-class override (streamLedgerDays=1 purges 2-day-old rows)", async () => {
+    insertEvent({
+      agentRunId: "run_one",
+      seq: 1,
+      eventId: "two_days",
+      createdAtIso: isoDaysAgo(2),
+    });
+    insertEvent({
+      agentRunId: "run_one",
+      seq: 2,
+      eventId: "today",
+      createdAtIso: isoMsAgo(60 * 1000),
+    });
+
+    const policy = RetentionPolicySchema.parse({ streamLedgerDays: 1 });
+    const r = await applyRetention({ store, policy, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const entry = auditByClass(r.value, "stream_ledger");
+    expect(entry?.rowsPurged).toBe(1);
+    expect(countRows("agent_run_events")).toBe(1);
+  });
+});
+
+describe("applyRetention - audit_purge_log entries", () => {
+  it("writes one audit row per class run with rows-purged count", async () => {
+    insertEvent({
+      agentRunId: "r",
+      seq: 1,
+      eventId: "e1",
+      createdAtIso: isoDaysAgo(40),
+    });
+    insertShellLog({
+      agentRunId: "r",
+      seq: 1,
+      createdAtIso: isoDaysAgo(20),
+    });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const audit = store
+      .prepare<[], { class_name: string; rows_purged: number }>(
+        "SELECT class_name, rows_purged FROM audit_purge_log ORDER BY class_name",
+      )
+      .all();
+
+    // Defaults: stream_ledger + shell_logs + preview_cache + replay_snapshots
+    // (4 entries; result_ref_bodies is gated off by default).
+    expect(audit.length).toBe(4);
+    const map = new Map(audit.map((a) => [a.class_name, a.rows_purged]));
+    expect(map.get("stream_ledger")).toBe(1);
+    expect(map.get("shell_logs")).toBe(1);
+    // No preview cache or replay snapshots inserted -> 0.
+    expect(map.get("preview_cache")).toBe(0);
+    expect(map.get("replay_snapshots")).toBe(0);
+  });
+});
+
+describe("applyRetention - result_ref_bodies opt-in gate (DP-05-e)", () => {
+  it("default policy leaves bodies alone even when they look orphaned", async () => {
+    insertResultRef({
+      refId: "r1",
+      agentRunId: "run_a",
+      localBodyDeletedAtIso: isoDaysAgo(60),
+    });
+    insertResultRefBody({
+      refId: "r1",
+      bytes: new Uint8Array([1, 2, 3]),
+      writtenAtIso: isoDaysAgo(60),
+    });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    expect(countRows("result_ref_bodies")).toBe(1);
+    expect(auditByClass(r.value, "result_ref_bodies")).toBeUndefined();
+  });
+
+  it("with purgeResultRefBodies=true, deletes ONLY bodies whose parent ref is marked deleted", async () => {
+    // Ref A: marked deleted, old body -> SHOULD be purged.
+    insertResultRef({
+      refId: "ref_a",
+      agentRunId: "run_a",
+      localBodyDeletedAtIso: isoDaysAgo(60),
+    });
+    insertResultRefBody({
+      refId: "ref_a",
+      bytes: new Uint8Array([0xa]),
+      writtenAtIso: isoDaysAgo(60),
+    });
+    // Ref B: live (no local_body_deleted_at), old body -> MUST survive.
+    insertResultRef({
+      refId: "ref_b",
+      agentRunId: "run_a",
+      localBodyDeletedAtIso: null,
+    });
+    insertResultRefBody({
+      refId: "ref_b",
+      bytes: new Uint8Array([0xb]),
+      writtenAtIso: isoDaysAgo(60),
+    });
+    // Ref C: marked deleted but body is recent -> MUST survive cutoff filter.
+    insertResultRef({
+      refId: "ref_c",
+      agentRunId: "run_a",
+      localBodyDeletedAtIso: isoDaysAgo(60),
+    });
+    insertResultRefBody({
+      refId: "ref_c",
+      bytes: new Uint8Array([0xc]),
+      writtenAtIso: isoMsAgo(60 * 1000),
+    });
+
+    const policy = RetentionPolicySchema.parse({ purgeResultRefBodies: true });
+    const r = await applyRetention({ store, policy, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const bodies = store
+      .prepare<[], { ref_id: string }>(
+        "SELECT ref_id FROM result_ref_bodies ORDER BY ref_id",
+      )
+      .all();
+    expect(bodies.map((b) => b.ref_id)).toEqual(["ref_b", "ref_c"]);
+    expect(auditByClass(r.value, "result_ref_bodies")?.rowsPurged).toBe(1);
+
+    // Durable metadata: ALL three result_refs rows survive regardless.
+    expect(countRows("result_refs")).toBe(3);
+  });
+});
+
+describe("applyRetention - replay_snapshots keep-top-N per run", () => {
+  it("keepPerRun=2 leaves the 2 highest-seq rows per run", async () => {
+    for (let i = 1; i <= 5; i += 1) {
+      insertReplaySnapshot({
+        agentRunId: "run_a",
+        seq: i,
+        createdAtIso: NOW.toISOString(),
+      });
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      insertReplaySnapshot({
+        agentRunId: "run_b",
+        seq: i,
+        createdAtIso: NOW.toISOString(),
+      });
+    }
+
+    const policy = RetentionPolicySchema.parse({
+      replaySnapshotsKeepPerRun: 2,
+    });
+    const r = await applyRetention({ store, policy, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    expect(countRows("replay_snapshots")).toBe(4); // 2 per run x 2 runs
+    const surviving = store
+      .prepare<[], { agent_run_id: string; seq: number }>(
+        "SELECT agent_run_id, seq FROM replay_snapshots ORDER BY agent_run_id, seq",
+      )
+      .all();
+    expect(surviving).toEqual([
+      { agent_run_id: "run_a", seq: 4 },
+      { agent_run_id: "run_a", seq: 5 },
+      { agent_run_id: "run_b", seq: 2 },
+      { agent_run_id: "run_b", seq: 3 },
+    ]);
+
+    const entry = auditByClass(r.value, "replay_snapshots");
+    // Deleted: 3 (run_a: seq 1,2,3) + 1 (run_b: seq 1) = 4
+    expect(entry?.rowsPurged).toBe(4);
+  });
+});
+
+describe("applyRetention - preview_cache TTL + LRU", () => {
+  it("expired rows are purged; non-expired survive", async () => {
+    insertPreviewCacheRow({
+      key: "expired",
+      bytes: new Uint8Array(8),
+      expiresAtIso: isoDaysAgo(8), // older than 7-day TTL
+      accessedAtIso: isoDaysAgo(8),
+    });
+    insertPreviewCacheRow({
+      key: "fresh",
+      bytes: new Uint8Array(8),
+      expiresAtIso: new Date(NOW.getTime() + 60_000).toISOString(),
+      accessedAtIso: NOW.toISOString(),
+    });
+    insertPreviewCacheRow({
+      key: "no_ttl",
+      bytes: new Uint8Array(8),
+      expiresAtIso: null,
+      accessedAtIso: NOW.toISOString(),
+    });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const survivors = store
+      .prepare<[], { cache_key: string }>(
+        "SELECT cache_key FROM preview_cache ORDER BY cache_key",
+      )
+      .all();
+    expect(survivors.map((s) => s.cache_key).sort()).toEqual([
+      "fresh",
+      "no_ttl",
+    ]);
+  });
+
+  it("LRU sweep fires when total bytes exceed previewCacheMaxBytes", async () => {
+    // 4 rows of 100 bytes each = 400 bytes total. Budget = 200.
+    insertPreviewCacheRow({
+      key: "oldest",
+      bytes: new Uint8Array(100),
+      expiresAtIso: null,
+      accessedAtIso: isoDaysAgo(4),
+    });
+    insertPreviewCacheRow({
+      key: "older",
+      bytes: new Uint8Array(100),
+      expiresAtIso: null,
+      accessedAtIso: isoDaysAgo(3),
+    });
+    insertPreviewCacheRow({
+      key: "newer",
+      bytes: new Uint8Array(100),
+      expiresAtIso: null,
+      accessedAtIso: isoDaysAgo(2),
+    });
+    insertPreviewCacheRow({
+      key: "newest",
+      bytes: new Uint8Array(100),
+      expiresAtIso: null,
+      accessedAtIso: isoDaysAgo(1),
+    });
+
+    const policy = RetentionPolicySchema.parse({ previewCacheMaxBytes: 200 });
+    const r = await applyRetention({ store, policy, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    // After LRU sweep we expect 2 survivors (the two newest).
+    const survivors = store
+      .prepare<[], { cache_key: string }>(
+        "SELECT cache_key FROM preview_cache ORDER BY cache_key",
+      )
+      .all();
+    expect(survivors.map((s) => s.cache_key).sort()).toEqual([
+      "newer",
+      "newest",
+    ]);
+  });
+});
+
+describe("createRetentionRunner", () => {
+  it("returns a RetentionRunnerPort that delegates to applyRetention", async () => {
+    insertEvent({
+      agentRunId: "r",
+      seq: 1,
+      eventId: "e1",
+      createdAtIso: isoDaysAgo(40),
+    });
+    const runner = createRetentionRunner({ store, now: () => NOW });
+    const r = await runner.run();
+    expect(r.isOk()).toBe(true);
+    if (!r.isOk()) return;
+    expect(auditByClass(r.value, "stream_ledger")?.rowsPurged).toBe(1);
+  });
+
+  it("`now` arg on the call overrides the runner's clock", async () => {
+    insertEvent({
+      agentRunId: "r",
+      seq: 1,
+      eventId: "e1",
+      createdAtIso: NOW.toISOString(),
+    });
+    // Runner clock claims it is "today" -> 0 rows are 30 days old -> no purge.
+    const runner = createRetentionRunner({ store, now: () => NOW });
+    const r = await runner.run({
+      now: new Date(NOW.getTime() + 60 * DAY_MS),
+    });
+    if (!r.isOk()) throw new Error("apply failed");
+    expect(auditByClass(r.value, "stream_ledger")?.rowsPurged).toBe(1);
+  });
+});
+
+// Final sanity: a no-op retention pass (empty DB) writes 4 zero-count rows
+// and returns ok. Guards against the runner accidentally throwing on an empty
+// table.
+describe("applyRetention - empty DB", () => {
+  it("returns 4 zero-count audit entries on an empty DB", async () => {
+    const r = await applyRetention({ store, now: NOW });
+    expect(r.isOk()).toBe(true);
+    if (!r.isOk()) return;
+    expect(r.value.length).toBe(4);
+    for (const e of r.value) expect(e.rowsPurged).toBe(0);
+    // The audit log must have exactly the same entries; ok(...) value is the
+    // truth source.
+    expect(countRows("audit_purge_log")).toBe(4);
+    // Sanity: `ok` import is used (silence noUnusedLocals).
+    expect(typeof ok).toBe("function");
+  });
+});
