@@ -42,7 +42,7 @@ interface LeaseRow {
   toolName: string;
   actionType: string;
   intent: string;
-  args: unknown;
+  displayArgs: string;
   argsHash: string;
   idempotencyKey: IdempotencyKey;
   hookToken: LeaseHookToken;
@@ -96,7 +96,7 @@ export function createInMemoryLeasePort(
       toolName: req.toolName,
       actionType: req.actionType,
       intent: req.intent,
-      args: req.args,
+      displayArgs: req.displayArgs,
       argsHash: req.argsHash,
       idempotencyKey: req.idempotencyKey,
       hookToken: req.hookToken,

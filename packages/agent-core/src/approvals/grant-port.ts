@@ -49,7 +49,6 @@ export const FindMatchingGrantRequestSchema = z
     employeeId: z.string().min(1).max(128),
     scope: z.string().min(1).max(128),
     toolName: z.string().min(1).max(64).optional(),
-    args: z.unknown().optional(),
     taskId: z.string().min(1).max(128).optional(),
     planId: z.string().min(1).max(128).optional(),
     reuseKey: ReuseKeySchema.optional(),

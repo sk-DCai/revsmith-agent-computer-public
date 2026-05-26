@@ -29,6 +29,7 @@ export interface InMemoryWorkflowHookPort extends WorkflowHookPort {
     readonly hookToken: HookToken;
     readonly request: WorkflowHookCreateRequest;
   }>;
+  resumes(): ReadonlyArray<WorkflowHookResumeRequest>;
   /** Count of vendor `resume` calls (including duplicates). */
   resumeCallCount(): number;
 }
@@ -46,6 +47,8 @@ export function createInMemoryWorkflowHookPort(
     hookToken: HookToken;
     request: WorkflowHookCreateRequest;
   }> = [];
+  const resumeLog: WorkflowHookResumeRequest[] = [];
+  const durableResumeKeys = new Set<string>();
   let resumeCalls = 0;
   let seq = 0;
   const mintToken =
@@ -61,6 +64,9 @@ export function createInMemoryWorkflowHookPort(
     },
     creates() {
       return createLog;
+    },
+    resumes() {
+      return resumeLog;
     },
     resumeCallCount() {
       return resumeCalls;
@@ -84,7 +90,11 @@ export function createInMemoryWorkflowHookPort(
     async resume(
       request: WorkflowHookResumeRequest,
     ): Promise<WorkflowHookResumeResult> {
-      resumeCalls += 1;
+      resumeLog.push(request);
+      const durableKey = `${request.hookToken}|${request.idempotencyKey}`;
+      if (durableResumeKeys.has(durableKey)) {
+        return { resumed: false };
+      }
       if (options.resumeShouldThrow !== undefined && options.resumeShouldThrow()) {
         throw new Error("synthetic_vendor_error");
       }
@@ -93,10 +103,12 @@ export function createInMemoryWorkflowHookPort(
         // Mirror the vendor: an unknown token is a no-op false.
         return { resumed: false };
       }
+      resumeCalls += 1;
       if (row.resumed) {
         return { resumed: false };
       }
       row.resumed = true;
+      durableResumeKeys.add(durableKey);
       return { resumed: true };
     },
   };

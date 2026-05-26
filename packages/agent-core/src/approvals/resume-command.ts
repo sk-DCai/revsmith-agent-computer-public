@@ -37,6 +37,10 @@ import {
 } from "./lease-port.js";
 import type { WorkflowHookBridge } from "./workflow-hook-bridge.js";
 import type { WorkflowHookPort } from "./workflow-hook-port.js";
+import type { ApprovalAuditPort } from "./audit-port.js";
+import { recordApprovalAudit } from "./audit.js";
+import type { ApprovalCategory } from "./category.js";
+import type { RiskLevel } from "./risk-level.js";
 
 export const ResumeApprovalActorSchema = z.object({
   id: z.string().min(1).max(128),
@@ -60,13 +64,22 @@ export interface ResumeApprovalArgs {
   readonly grantMode?: "none" | "reuse";
   // In-process dedupe set; durable dedupe lives in the Convex side.
   readonly seenKeys: Set<string>;
-  // Optional ports. Tests can omit; production wiring supplies them.
+  // Optional side-effect ports.
   readonly grantPortRef?: GrantPort;
   readonly leasePort?: LeasePort;
-  readonly orgId?: string;
+  // Required audit context. `recordApprovalAudit` records only when
+  // category/risk warrants a dedicated audit row, but the resume path
+  // must always have durable audit wiring available.
+  readonly auditPortRef: ApprovalAuditPort;
+  readonly orgId: string;
+  readonly employeeId: string;
+  readonly conversationId?: string;
+  readonly taskId?: string;
+  readonly category: ApprovalCategory;
+  readonly riskLevel: RiskLevel;
   readonly leaseIdempotencyKey?: string;
-  // Authority check. Returns true to allow; false to typed-deny.
-  readonly authorize?: (actor: ResumeApprovalActor) => boolean | Promise<boolean>;
+  // Mandatory authority check. Returns true to allow; false to typed-deny.
+  readonly authorize: (actor: ResumeApprovalActor) => boolean | Promise<boolean>;
 }
 
 export type ResumeApprovalError =
@@ -104,11 +117,9 @@ export async function resumeApproval(
     });
   }
 
-  if (args.authorize !== undefined) {
-    const allowed = await args.authorize(actor.data);
-    if (!allowed) {
-      return err({ kind: "unauthorized", actorId: actor.data.id });
-    }
+  const allowed = await args.authorize(actor.data);
+  if (!allowed) {
+    return err({ kind: "unauthorized", actorId: actor.data.id });
   }
 
   const tokenResult = parseHookToken(args.hookToken);
@@ -143,10 +154,40 @@ export async function resumeApproval(
     interruptId: args.interruptId,
     actor: { id: actor.data.id },
     decision: decision.data,
-    ...(args.reason !== undefined ? { reason: args.reason } : {}),
-    ...(args.editedArgs !== undefined ? { editedArgs: args.editedArgs } : {}),
     ...(args.grantMode !== undefined ? { grantMode: args.grantMode } : {}),
+    ...(args.reason !== undefined ? { reason: args.reason } : {}),
   };
+
+  try {
+    await recordApprovalAudit({
+      port: args.auditPortRef,
+      eventType: decision.data === "timeout"
+        ? "approval.expired"
+        : "approval.resolved",
+      orgId: args.orgId,
+      employeeId: args.employeeId,
+      ...(args.conversationId !== undefined
+        ? { conversationId: args.conversationId }
+        : {}),
+      ...(args.taskId !== undefined ? { taskId: args.taskId } : {}),
+      interruptId: args.interruptId,
+      ...(args.approvalId !== undefined ? { approvalId: args.approvalId } : {}),
+      actorId: actor.data.id,
+      ...(actor.data.role !== undefined ? { actorRole: actor.data.role } : {}),
+      category: args.category,
+      riskLevel: args.riskLevel,
+      ...(decision.data === "allow" || decision.data === "deny"
+        ? { decision: decision.data }
+        : {}),
+      ...(args.reason !== undefined ? { reason: args.reason } : {}),
+    });
+  } catch (cause) {
+    return err({
+      kind: "vendor_error",
+      message:
+        cause instanceof Error ? cause.message.slice(0, 256) : "audit_write_failed",
+    });
+  }
 
   // The hook def's payloadSchema IS the resume schema (see
   // workflow-hook-bridge.ts). resumeHarnessHook validates the payload
@@ -163,6 +204,11 @@ export async function resumeApproval(
       try {
         const result = await args.port.resume({
           hookToken: vendorToken,
+          idempotencyKey: args.idempotencyKey,
+          actor: {
+            id: actor.data.id,
+            ...(actor.data.role !== undefined ? { role: actor.data.role } : {}),
+          },
           payload,
         });
         return nvOk({ resumed: result.resumed });
@@ -198,6 +244,7 @@ export async function resumeApproval(
   // approval flow again, which is the correct fail-closed behavior.
   let writtenGrantId: GrantId | undefined;
   if (
+    inflight.value.resumed &&
     decision.data === "allow" &&
     args.grantMode === "reuse" &&
     args.grantPortRef !== undefined &&
@@ -219,6 +266,7 @@ export async function resumeApproval(
   // request stays in `waiting_approval` and the next claim returns
   // `waiting_approval`; the caller may retry resume.
   if (
+    inflight.value.resumed &&
     decision.data === "allow" &&
     args.leasePort !== undefined &&
     args.orgId !== undefined &&

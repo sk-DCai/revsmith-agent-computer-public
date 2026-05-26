@@ -17,7 +17,7 @@ function buildRequest(
     actionType: "local_shell.run",
     intent: "run a script",
     riskLevel: "medium",
-    args: { command: "echo hi" },
+    displayArgs: "command: echo hi",
     argsHash: "deadbeef",
     idempotencyKey: IdempotencyKeySchema.parse("idem_1"),
     hookToken: LeaseHookTokenSchema.parse("hook_1"),

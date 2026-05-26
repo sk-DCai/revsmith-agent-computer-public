@@ -32,10 +32,13 @@ import type {
   ApprovalInterruptPayload,
 } from "./interrupt-payload.js";
 import type { WorkflowHookBridge } from "./workflow-hook-bridge.js";
+import type { ApprovalAuditPort } from "./audit-port.js";
+import { recordApprovalAudit } from "./audit.js";
 
 export interface CreateApprovalPolicyArgs {
   readonly grantPort: GrantPort;
   readonly hookBridge: WorkflowHookBridge;
+  readonly auditPort: ApprovalAuditPort;
   /**
    * Returns a stable interruptId for a given input. Engine passes this
    * to `bridge.create` and inserts it into the interrupt payload so
@@ -116,7 +119,6 @@ export function createApprovalPolicy(
           employeeId: input.employeeId,
           toolName: input.toolName,
           actionType: input.actionType,
-          validatedArgs: input.validatedArgs,
           ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
           ...(input.planId !== undefined ? { planId: input.planId } : {}),
           ...(reuseKey !== undefined ? { reuseKey } : {}),
@@ -169,6 +171,32 @@ export function createApprovalPolicy(
           riskLevel: risk.riskLevel,
           reasonCode: risk.reasonCode,
           reason: `bridge_${created.error.kind}:${created.error.message}`,
+        };
+      }
+
+      try {
+        await recordApprovalAudit({
+          port: args.auditPort,
+          eventType: "approval.requested",
+          orgId: input.orgId,
+          employeeId: input.employeeId,
+          ...(input.conversationId !== undefined
+            ? { conversationId: input.conversationId }
+            : {}),
+          ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+          interruptId,
+          category: risk.category,
+          riskLevel: risk.riskLevel,
+        });
+      } catch (cause) {
+        return {
+          kind: "deny",
+          category: risk.category,
+          riskLevel: risk.riskLevel,
+          reasonCode: risk.reasonCode,
+          reason: `audit_error:${
+            cause instanceof Error ? cause.message.slice(0, 256) : "audit_write_failed"
+          }`,
         };
       }
 

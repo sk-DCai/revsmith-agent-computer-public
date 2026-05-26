@@ -175,7 +175,6 @@ describe("approvals replay + idempotency", () => {
       },
     });
     if (!created.ok) throw new Error("setup failed");
-    const seenKeys = new Set<string>();
     for (let i = 0; i < 3; i += 1) {
       await resumeApproval({
         bridge,
@@ -186,11 +185,18 @@ describe("approvals replay + idempotency", () => {
         decision: "allow",
         actor: { id: "user_1" },
         idempotencyKey: "idem_replay",
-        seenKeys,
+        seenKeys: new Set(),
+        authorize: () => true,
+        auditPortRef: createInMemoryApprovalAuditPort(),
+        orgId: "org_1",
+        employeeId: "emp_1",
+        category: "saas_write",
+        riskLevel: "high",
       });
     }
-    // Three calls, one effective vendor resume, idempotency Set keeps
-    // the rest as no-ops.
+    // Three process-local resume calls, one effective vendor resume.
+    // The port receives the idempotency key and performs durable-style
+    // dedupe, so restart/second-worker retries do not resume twice.
     expect(port.resumeCallCount()).toBe(1);
   });
 });

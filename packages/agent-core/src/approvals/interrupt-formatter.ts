@@ -94,7 +94,7 @@ export function formatApprovalCopy(input: ApprovalCopyInput): ApprovalCopy {
 
 function buildFileWriteCopy(input: FileWriteCopyInput): ApprovalCopy {
   const persona = personaOf(input.employeeName);
-  const folder = input.folder.trim();
+  const folder = substituteHome(input.folder.trim());
   const count = Math.max(0, Math.trunc(input.fileCount));
   const kindPrefix = normalizeKindPrefix(input.kind);
   const noun = count === 1 ? "file" : "files";
@@ -105,7 +105,7 @@ function buildFileWriteCopy(input: FileWriteCopyInput): ApprovalCopy {
 
 function buildFileDeleteCopy(input: FileDeleteCopyInput): ApprovalCopy {
   const persona = personaOf(input.employeeName);
-  const folder = input.folder.trim();
+  const folder = substituteHome(input.folder.trim());
   const count = Math.max(0, Math.trunc(input.fileCount));
   const noun = count === 1 ? "file" : "files";
   return {
@@ -123,7 +123,7 @@ function buildFolderAccessCopy(input: FolderAccessCopyInput): ApprovalCopy {
 
 function buildShellCommandCopy(input: ShellCommandCopyInput): ApprovalCopy {
   const persona = personaOf(input.employeeName);
-  const folder = input.folder.trim();
+  const folder = substituteHome(input.folder.trim());
   const reason = ensureTerminalPeriod(input.reason.trim());
   return {
     title: `${persona} wants to run a command in ${folder}.`,

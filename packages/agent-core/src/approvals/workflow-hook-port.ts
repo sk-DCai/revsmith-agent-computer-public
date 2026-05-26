@@ -39,6 +39,11 @@ export type WorkflowHookCreateResult = z.infer<
 export const WorkflowHookResumeRequestSchema = z
   .object({
     hookToken: HookTokenSchema,
+    idempotencyKey: z.string().min(1).max(256),
+    actor: z.object({
+      id: z.string().min(1).max(128),
+      role: z.string().min(1).max(64).optional(),
+    }),
     payload: z.unknown(),
   })
   .strict();
@@ -62,10 +67,9 @@ export type WorkflowHookResumeResult = z.infer<
  * the vendor `hookToken`. `resume` is invoked from a server route /
  * action that receives the user's approval/input/etc. decision.
  *
- * Both methods are durable on the vendor side; this port assumes that
- * caller-side idempotency is enforced separately
- * (`resumeHarnessHook` + the durable Convex `markWorkflowHookResumed`
- * + `internalApproveGatedToolRequest` paths).
+ * Resume adapters must use `idempotencyKey` and `actor` to perform the
+ * durable authorization/idempotency write before, or atomically with,
+ * the vendor resume call.
  */
 export interface WorkflowHookPort {
   create(request: WorkflowHookCreateRequest): Promise<WorkflowHookCreateResult>;

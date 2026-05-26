@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createApprovalPolicy } from "../approval-policy.js";
 import { GrantIdSchema } from "../grant-port.js";
+import { createInMemoryApprovalAuditPort } from "../in-memory-audit-port.js";
 import { createInMemoryGrantPort } from "../in-memory-grant-port.js";
 import { createInMemoryWorkflowHookPort } from "../in-memory-workflow-hook-port.js";
 import { createWorkflowHookBridge } from "../workflow-hook-bridge.js";
@@ -12,16 +13,18 @@ function setup() {
   const grantPort = createInMemoryGrantPort();
   const hookPort = createInMemoryWorkflowHookPort();
   const bridge = createWorkflowHookBridge({ port: hookPort });
+  const auditPort = createInMemoryApprovalAuditPort();
   let seq = 0;
   const engine = createApprovalPolicy({
     grantPort,
     hookBridge: bridge,
+    auditPort,
     interruptIdFor: () => {
       seq += 1;
       return `int_${seq}`;
     },
   });
-  return { grantPort, hookPort, bridge, engine };
+  return { grantPort, hookPort, bridge, auditPort, engine };
 }
 
 describe("createApprovalPolicy", () => {
@@ -160,6 +163,45 @@ describe("createApprovalPolicy", () => {
     expect(hookPort.creates().length).toBe(1);
   });
 
+  it("records requested audit rows for auditable interrupts", async () => {
+    const grantPort = createInMemoryGrantPort();
+    const hookPort = createInMemoryWorkflowHookPort();
+    const bridge = createWorkflowHookBridge({ port: hookPort });
+    const auditPort = createInMemoryApprovalAuditPort();
+    const engine = createApprovalPolicy({
+      grantPort,
+      hookBridge: bridge,
+      auditPort,
+      interruptIdFor: () => "int_audit_requested",
+    });
+
+    const out = await engine.evaluate({
+      orgId: ORG,
+      employeeId: EMP,
+      conversationId: "conv_1",
+      toolName: "delete",
+      actionType: "local_file.delete",
+      approvalRef: "fs.write",
+      intent: "delete invoices",
+      validatedArgs: { paths: ["/work/a.pdf"] },
+      folder: "/work",
+      fileCount: 1,
+    });
+
+    expect(out.kind).toBe("interrupt");
+    expect(auditPort.events()).toMatchObject([
+      {
+        eventType: "approval.requested",
+        orgId: ORG,
+        employeeId: EMP,
+        conversationId: "conv_1",
+        interruptId: "int_audit_requested",
+        category: "file_delete",
+        riskLevel: "high",
+      },
+    ]);
+  });
+
   it("egress shell is HIGH and always interrupts even with grant", async () => {
     const { engine, grantPort } = setup();
     grantPort.seedGrant({
@@ -211,6 +253,7 @@ describe("createApprovalPolicy", () => {
     const engine = createApprovalPolicy({
       grantPort,
       hookBridge: stubBridge,
+      auditPort: createInMemoryApprovalAuditPort(),
       interruptIdFor: () => "int_x",
     });
     const out = await engine.evaluate({

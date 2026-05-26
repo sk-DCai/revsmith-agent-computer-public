@@ -17,7 +17,6 @@ export interface MatchGrantInput {
   readonly employeeId: string;
   readonly toolName: string;
   readonly actionType: string;
-  readonly validatedArgs: unknown;
   readonly taskId?: string;
   readonly planId?: string;
   readonly reuseKey?: ReuseKey;
@@ -41,7 +40,6 @@ export async function matchGrant(
     employeeId: input.employeeId,
     scope: input.actionType,
     toolName: input.toolName,
-    args: input.validatedArgs,
     ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
     ...(input.planId !== undefined ? { planId: input.planId } : {}),
     ...(input.reuseKey !== undefined ? { reuseKey: input.reuseKey } : {}),

@@ -14,7 +14,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "shell_run",
       actionType: "shell.exec",
-      validatedArgs: {},
     });
     expect(result).toBeNull();
   });
@@ -37,7 +36,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "bash",
       actionType: "different.scope", // does NOT match scope
-      validatedArgs: { command: "python -m foo" },
       reuseKey: {
         category: "shell_command",
         commandFamily: "python",
@@ -61,7 +59,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "send_email",
       actionType: "send_email",
-      validatedArgs: {},
     });
     expect(result?.grantId).toBe(GrantIdSchema.parse("g_scope"));
     expect(result?.specificity).toBe("scope");
@@ -106,7 +103,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "deploy",
       actionType: "deploy",
-      validatedArgs: {},
       taskId: "task_a",
       planId: "plan_a",
     });
@@ -117,7 +113,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "deploy",
       actionType: "deploy",
-      validatedArgs: {},
       planId: "plan_a",
     });
     expect(planHit?.specificity).toBe("plan");
@@ -127,7 +122,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "deploy",
       actionType: "deploy",
-      validatedArgs: {},
     });
     expect(toolHit?.specificity).toBe("tool");
   });
@@ -147,7 +141,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "x",
       actionType: "x",
-      validatedArgs: {},
     });
     expect(result).toBeNull();
   });
@@ -166,7 +159,6 @@ describe("matchGrant", () => {
       employeeId: EMP,
       toolName: "x",
       actionType: "x",
-      validatedArgs: {},
     });
     expect(result).toBeNull();
   });

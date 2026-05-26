@@ -62,7 +62,9 @@ export const LeaseBeginRequestSchema = z
     actionType: z.string().min(1).max(128),
     intent: z.string().min(1).max(256),
     riskLevel: RiskLevelSchema,
-    args: z.unknown(),
+    // Display-safe, redacted summary only. Raw execution args stay in
+    // local execution state and are linked by `argsHash`.
+    displayArgs: z.string().max(2000),
     category: GrantableApprovalCategorySchema.optional(),
     commandFamily: z.string().min(1).max(64).optional(),
     groupingKey: z.string().min(1).max(256).optional(),
