@@ -1,0 +1,274 @@
+// Phase 08 Chunk 5: projection-queue → Convex flusher.
+//
+// `flushProjectionQueue` pulls one batch from a harness `ProjectionQueuePort`,
+// dispatches each item to the matching `ConvexProjectionWriter` method, and
+// applies a bounded exponential-backoff retry on `transient` errors only.
+// Validation / permission / not_found / internal errors are TERMINAL — they
+// count toward `failed` but do not loop.
+//
+// Design notes:
+//   - Per `projection-queue-contract.md`, the underlying harness queue is the
+//     durable ledger of pending writes. We never delete items from the queue
+//     directly — we hand the batch to the queue's `flush(handler)` and the
+//     queue removes them on handler success. If ANY item in the batch fails
+//     terminally, the handler still returns ok (so the batch is removed) but
+//     our return value's `failed` count reflects the terminal failures. The
+//     event log retains the source event; the projection queue retries are
+//     bounded by `retryPolicy.maxAttempts` and per-item.
+//   - Idempotency: each writer call carries the `(agentRunId, seq, kind)`
+//     dedup key. Repeated flushes of the same logical event are safe.
+
+import type {
+  HarnessError,
+  ProjectionFlushHandler,
+  ProjectionQueueItem,
+  ProjectionQueuePort,
+} from "@revsmith/agent-harness";
+import { AgentRunEventSchema, type AgentRunEvent } from "@revsmith/agent-harness";
+import { err, ok, type Result } from "../memory/write/result.js";
+import { mapApprovalOrInterruptEvent } from "./event-mappers/approval-or-interrupt-mapper.js";
+import { mapArtifactMetadataEvent } from "./event-mappers/artifact-metadata-mapper.js";
+import { mapAuditEvent } from "./event-mappers/audit-event-mapper.js";
+import { mapDeliveryOutboxEvent } from "./event-mappers/delivery-outbox-mapper.js";
+import { mapMessageTimelineEvent } from "./event-mappers/message-timeline-mapper.js";
+import { mapResultRefMetadataEvent } from "./event-mappers/result-ref-metadata-mapper.js";
+import { mapTaskOrProjectEvent } from "./event-mappers/task-or-project-mapper.js";
+import {
+  isTransient,
+  type ProjectionError,
+  toProjectionError,
+} from "./projection-error.js";
+import {
+  buildIdempotencyKey,
+  type ConvexProjectionWriter,
+  type IdempotencyKey,
+  type ProjectionContext,
+} from "./projection-writer-port.js";
+
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_BASE_DELAY_MS = 200;
+const DEFAULT_MAX_DELAY_MS = 2000;
+
+export interface RetryPolicy {
+  readonly maxAttempts?: number;
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+}
+
+export interface FlushOptions {
+  readonly queue: ProjectionQueuePort;
+  readonly writer: ConvexProjectionWriter;
+  readonly context: ProjectionContext;
+  readonly retryPolicy?: RetryPolicy;
+  readonly abortSignal?: AbortSignal;
+  readonly maxBatch?: number;
+  /** Injection point for tests — defaults to `Date.now`. */
+  readonly clock?: () => number;
+  /** Injection point for tests — defaults to a real `setTimeout` wrapper. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+export interface FlushSummary {
+  readonly flushed: number;
+  readonly failed: number;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Minimal shim of a neverthrow `Ok<void, HarnessError>` for use as the handler
+// return value. The in-memory and SQLite-backed harness queues only call
+// `.isErr()` on the handler result; we provide both `isOk` and `isErr` so the
+// shim survives a future refactor of the queue. Cast via `unknown` because
+// neverthrow is not a direct dep of agent-core (DP-08-k forbids adding it),
+// and the structural type cannot match neverthrow's class-private branding.
+const HARNESS_HANDLER_OK = (() => {
+  const sentinel = {
+    value: undefined,
+    isOk(): boolean {
+      return true;
+    },
+    isErr(): boolean {
+      return false;
+    },
+  };
+  return sentinel as unknown as Awaited<ReturnType<ProjectionFlushHandler>>;
+})();
+
+function backoffDelay(
+  attempt: number,
+  baseMs: number,
+  maxMs: number,
+): number {
+  // Bounded exponential: base, 2*base, 4*base, ... capped at maxMs.
+  const expo = baseMs * 2 ** Math.max(0, attempt - 1);
+  return Math.min(maxMs, expo);
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return Boolean(signal?.aborted);
+}
+
+function parseEvent(payload: unknown): AgentRunEvent | null {
+  const parsed = AgentRunEventSchema.safeParse(payload);
+  return parsed.success ? parsed.data : null;
+}
+
+async function writeForItem(
+  item: ProjectionQueueItem,
+  event: AgentRunEvent,
+  writer: ConvexProjectionWriter,
+  context: ProjectionContext,
+  idempotencyKey: IdempotencyKey,
+): Promise<Result<void, ProjectionError>> {
+  switch (item.itemKind) {
+    case "message_timeline": {
+      const input = mapMessageTimelineEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeMessageTimeline(input, idempotencyKey);
+    }
+    case "task_or_project": {
+      const input = mapTaskOrProjectEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeTaskOrProject(input, idempotencyKey);
+    }
+    case "artifact_metadata": {
+      const input = mapArtifactMetadataEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeArtifactMetadata(input, idempotencyKey);
+    }
+    case "result_ref_metadata": {
+      const input = mapResultRefMetadataEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeResultRefMetadata(input, idempotencyKey);
+    }
+    case "approval_or_interrupt": {
+      const input = mapApprovalOrInterruptEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeApprovalOrInterrupt(input, idempotencyKey);
+    }
+    case "audit_event": {
+      const input = mapAuditEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeAuditEvent(input, idempotencyKey);
+    }
+    case "delivery_outbox": {
+      const input = mapDeliveryOutboxEvent(event, context);
+      if (input === null) return ok(undefined);
+      return writer.writeDeliveryOutbox(input, idempotencyKey);
+    }
+  }
+}
+
+async function dispatchWithRetry(
+  item: ProjectionQueueItem,
+  writer: ConvexProjectionWriter,
+  context: ProjectionContext,
+  policy: Required<RetryPolicy>,
+  sleep: (ms: number) => Promise<void>,
+  abortSignal: AbortSignal | undefined,
+): Promise<Result<void, ProjectionError>> {
+  const event = parseEvent(item.payload);
+  if (event === null) {
+    return err({
+      kind: "validation",
+      message: `projection-queue item ${item.itemId} payload is not an AgentRunEvent`,
+    });
+  }
+
+  const idempotencyKey = buildIdempotencyKey({
+    agentRunId: item.agentRunId,
+    seq: item.seq,
+    itemKind: item.itemKind,
+  });
+  if (idempotencyKey === null) {
+    return err({
+      kind: "validation",
+      message: `cannot build idempotency key for item ${item.itemId}`,
+    });
+  }
+
+  let attempt = 0;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    attempt += 1;
+    if (isAborted(abortSignal)) {
+      return err({
+        kind: "internal",
+        message: "flush aborted by caller",
+      });
+    }
+    let result: Result<void, ProjectionError>;
+    try {
+      result = await writeForItem(item, event, writer, context, idempotencyKey);
+    } catch (caught: unknown) {
+      result = err(toProjectionError(caught));
+    }
+    if (result.ok) return result;
+    if (!isTransient(result.error)) return result;
+    if (attempt >= policy.maxAttempts) return result;
+    if (isAborted(abortSignal)) return result;
+    const delayMs = backoffDelay(attempt, policy.baseDelayMs, policy.maxDelayMs);
+    await sleep(delayMs);
+  }
+}
+
+/**
+ * Drain one batch from `queue` and project each item to Convex via `writer`.
+ * Returns counts; the queue's own ledger is the source of truth for items
+ * that have not yet flushed.
+ */
+export async function flushProjectionQueue(
+  options: FlushOptions,
+): Promise<Result<FlushSummary, ProjectionError>> {
+  const policy: Required<RetryPolicy> = {
+    maxAttempts: options.retryPolicy?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    baseDelayMs: options.retryPolicy?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
+    maxDelayMs: options.retryPolicy?.maxDelayMs ?? DEFAULT_MAX_DELAY_MS,
+  };
+  if (policy.maxAttempts < 1) {
+    return err({
+      kind: "validation",
+      message: "retryPolicy.maxAttempts must be >= 1",
+    });
+  }
+  const sleep = options.sleep ?? defaultSleep;
+
+  let flushed = 0;
+  let failed = 0;
+
+  const handlerResult = await options.queue.flush(
+    async (batch) => {
+      for (const item of batch) {
+        if (isAborted(options.abortSignal)) break;
+        const itemResult = await dispatchWithRetry(
+          item,
+          options.writer,
+          options.context,
+          policy,
+          sleep,
+          options.abortSignal,
+        );
+        if (itemResult.ok) {
+          flushed += 1;
+        } else {
+          failed += 1;
+        }
+      }
+      // We always return ok so the harness queue removes the batch — failures
+      // are reflected in our returned `failed` counter. The harness ledger
+      // retains the source event for replay/audit; the projection queue is
+      // not the system of record (per projection-queue-contract.md).
+      return HARNESS_HANDLER_OK;
+    },
+    { maxBatch: options.maxBatch },
+  );
+
+  if (handlerResult.isErr()) {
+    const harnessErr = (handlerResult as unknown as { error: HarnessError })
+      .error;
+    return err(toProjectionError(harnessErr));
+  }
+  return ok({ flushed, failed });
+}

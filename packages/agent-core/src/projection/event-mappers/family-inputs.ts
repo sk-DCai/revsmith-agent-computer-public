@@ -1,0 +1,283 @@
+// Phase 08 Chunk 5: per-family mapper output shapes.
+//
+// Each Zod schema below mirrors the SUBSET of the Convex mutation arg
+// validator that the mapper actually fills in. agent-core does not import
+// Convex `v.*` validators directly (the depcruise allowance is for runtime
+// references via `internal.*`, not for arg shapes) — instead we re-declare
+// the structural shape here and let the Convex side re-validate at the
+// boundary. If a Convex mutation widens its args, this file stays valid;
+// if it narrows, the Convex side will throw a `validation` error and the
+// flusher will mark the item as permanently failed (no retry).
+//
+// CRITICAL: only fields the mapper can derive from the harness event payload
+// + ProjectionContext appear here. Fields requiring runtime state (e.g.
+// `runStateBlob` / `runStateVersion` on approvals) belong to a later phase
+// and are NOT projected by Phase 08 mappers — see Section 9 of
+// PHASE_08_WORKING.md and the Risks block in the worker report.
+
+import { z } from "zod";
+
+const BoundedIdSchema = z.string().min(1).max(128);
+const BoundedTextSchema = z.string().max(2000);
+const ShortStringSchema = z.string().max(256);
+
+// ---------------------------------------------------------------------------
+// message_timeline
+// ---------------------------------------------------------------------------
+
+export const MessageTimelineKindSchema = z.enum([
+  "chat",
+  "task",
+  "plan",
+  "tool",
+  "approval",
+  "artifact",
+  "schedule",
+  "system",
+  "delivery",
+]);
+
+const MessageTimelineRoleSchema = z.enum(["user", "assistant", "system", "tool"]);
+
+const MessageTimelineEventTypeSchema = z.enum([
+  "message.created",
+  "message.updated",
+]);
+
+export const MessageTimelineInputSchema = z
+  .object({
+    eventType: MessageTimelineEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    conversationId: BoundedIdSchema,
+    messageId: BoundedIdSchema,
+    role: MessageTimelineRoleSchema,
+    kind: MessageTimelineKindSchema,
+    // For `message.updated` the harness only carries `revision`; we surface
+    // it so the Convex side can pick the right mutation if it ever splits
+    // create/update writes (today both go through internalAppend with a
+    // requestId-keyed dedup).
+    revision: z.number().int().nonnegative().optional(),
+    createdAt: z.string().datetime().optional(),
+  })
+  .strict();
+
+export type MessageTimelineInput = z.infer<typeof MessageTimelineInputSchema>;
+
+// ---------------------------------------------------------------------------
+// task_or_project
+// ---------------------------------------------------------------------------
+
+export const TaskOrProjectStatusSchema = z.enum([
+  "running_active",
+  "waiting_approval",
+  "waiting_user_input",
+  "waiting_external",
+  "completed",
+  "cancelled",
+  "failed",
+  "expired",
+]);
+
+const TaskOrProjectEventTypeSchema = z.enum([
+  "run.started",
+  "run.completed",
+  "run.failed",
+  "run.cancelled",
+]);
+
+export const TaskOrProjectInputSchema = z
+  .object({
+    eventType: TaskOrProjectEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    taskId: BoundedIdSchema.optional(),
+    workflowRunId: BoundedIdSchema.optional(),
+    status: TaskOrProjectStatusSchema,
+    // `durationMs` / `error.message` / `reason` flow through here for the
+    // Convex mutation's optional `result`/`triggerMetadata` fields. We
+    // keep them bounded and display-safe.
+    durationMs: z.number().nonnegative().optional(),
+    errorMessage: BoundedTextSchema.optional(),
+    cancelReason: ShortStringSchema.optional(),
+    finalMessageCount: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+export type TaskOrProjectInput = z.infer<typeof TaskOrProjectInputSchema>;
+
+// ---------------------------------------------------------------------------
+// artifact_metadata
+// ---------------------------------------------------------------------------
+
+export const ArtifactStatusSchema = z.enum([
+  "draft",
+  "streaming",
+  "complete",
+  "failed",
+]);
+
+const ArtifactEventTypeSchema = z.enum([
+  "artifact.created",
+  "artifact.updated",
+  "artifact.completed",
+]);
+
+export const ArtifactMetadataInputSchema = z
+  .object({
+    eventType: ArtifactEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    conversationId: BoundedIdSchema.optional(),
+    artifactId: BoundedIdSchema,
+    status: ArtifactStatusSchema,
+    // The Convex `internalCreatePreview` mutation requires `type`/`kind`
+    // (and optional `mediaType`, `summary`). The harness `artifact.created`
+    // payload only carries `kind` + optional `preview`; the mapper fills
+    // `type` from `kind` and `summary` from `preview` when present.
+    kind: ShortStringSchema,
+    summary: BoundedTextSchema.optional(),
+    revision: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+export type ArtifactMetadataInput = z.infer<typeof ArtifactMetadataInputSchema>;
+
+// ---------------------------------------------------------------------------
+// result_ref_metadata
+// ---------------------------------------------------------------------------
+
+export const ResultRefStorageKindSchema = z.enum([
+  "local_state",
+  "convex_storage",
+  "cloud_blob",
+  "desktop_file",
+]);
+
+const ResultRefEventTypeSchema = z.enum([
+  "result-ref.created",
+  "result-ref.promoted",
+]);
+
+export const ResultRefMetadataInputSchema = z
+  .object({
+    eventType: ResultRefEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    conversationId: BoundedIdSchema.optional(),
+    taskId: BoundedIdSchema.optional(),
+    refId: BoundedIdSchema,
+    storageKind: ResultRefStorageKindSchema,
+    previewBytes: z.number().int().nonnegative().optional(),
+    // result-ref.promoted carries `fromKind` / `toKind`. We surface both so
+    // the Convex side can record the transition; today
+    // `resultRefs.internalCreateMetadata` only consumes `kind` (= `toKind`).
+    fromKind: ShortStringSchema.optional(),
+    toKind: ShortStringSchema.optional(),
+  })
+  .strict();
+
+export type ResultRefMetadataInput = z.infer<
+  typeof ResultRefMetadataInputSchema
+>;
+
+// ---------------------------------------------------------------------------
+// approval_or_interrupt
+// ---------------------------------------------------------------------------
+
+export const ApprovalDecisionSchema = z.enum(["allow", "deny", "edit"]);
+
+const InterruptKindSchema = z.enum([
+  "approval",
+  "user_input",
+  "connection_required",
+  "desktop_required",
+  "external_event",
+]);
+
+const ApprovalOrInterruptEventTypeSchema = z.enum([
+  "approval.requested",
+  "approval.resolved",
+  "interrupt.created",
+  "interrupt.resumed",
+]);
+
+export const ApprovalOrInterruptInputSchema = z
+  .object({
+    eventType: ApprovalOrInterruptEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    conversationId: BoundedIdSchema.optional(),
+    taskId: BoundedIdSchema.optional(),
+    // `interruptId` is the harness-side handle that ties approval.* and
+    // interrupt.* events together. `approvalRef` is only present on
+    // `approval.requested` (the human-readable risk/grant key from
+    // `ToolDescriptor.approvalRef`).
+    interruptId: BoundedIdSchema,
+    approvalRef: ShortStringSchema.optional(),
+    interruptKind: InterruptKindSchema.optional(),
+    decision: ApprovalDecisionSchema.optional(),
+    actorId: BoundedIdSchema.optional(),
+    summary: BoundedTextSchema.optional(),
+    hookToken: ShortStringSchema.optional(),
+  })
+  .strict();
+
+export type ApprovalOrInterruptInput = z.infer<
+  typeof ApprovalOrInterruptInputSchema
+>;
+
+// ---------------------------------------------------------------------------
+// audit_event
+// ---------------------------------------------------------------------------
+
+const AuditEventTypeSchema = z.enum([
+  "run.started",
+  "run.completed",
+  "run.failed",
+  "run.cancelled",
+]);
+
+export const AuditEventInputSchema = z
+  .object({
+    eventType: AuditEventTypeSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    conversationId: BoundedIdSchema.optional(),
+    taskId: BoundedIdSchema.optional(),
+    agentRunId: BoundedIdSchema,
+    workflowRunId: BoundedIdSchema.optional(),
+    // `reason` is the human-readable audit reason — typically the cancel
+    // reason, error message, or "run completed".
+    reason: BoundedTextSchema,
+    // Auxiliary numeric fields the audit row stores in `metadata`.
+    durationMs: z.number().nonnegative().optional(),
+    finalMessageCount: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+
+export type AuditEventInput = z.infer<typeof AuditEventInputSchema>;
+
+// ---------------------------------------------------------------------------
+// delivery_outbox
+// ---------------------------------------------------------------------------
+
+export const OutboxKindSchema = z.enum(["assistant_message", "approval_card"]);
+
+export const DeliveryOutboxInputSchema = z
+  .object({
+    orgId: BoundedIdSchema,
+    conversationId: BoundedIdSchema,
+    kind: OutboxKindSchema,
+    // `markdown` is the assistant_message body; `approvalId`/`actionToken`
+    // are the approval_card payload. We carry both with the appropriate
+    // optionality so Chunk 9 (channel routing) can produce either kind.
+    markdown: BoundedTextSchema.optional(),
+    approvalId: BoundedIdSchema.optional(),
+    actionToken: ShortStringSchema.optional(),
+    intent: ShortStringSchema.optional(),
+    riskLevel: z.enum(["low", "medium", "high", "critical"]).optional(),
+  })
+  .strict();
+
+export type DeliveryOutboxInput = z.infer<typeof DeliveryOutboxInputSchema>;

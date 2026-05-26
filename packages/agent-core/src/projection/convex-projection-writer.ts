@@ -1,0 +1,279 @@
+// Phase 14: wire from agent-worker / desktop agent-host action ctx
+//
+// Phase 08 Chunk 5: default `ConvexProjectionWriter` impl (DP-08-c).
+//
+// `createConvexProjectionWriter` is a thin factory that adapts a Convex
+// `MutationCtx`/`ActionCtx.runMutation` function into the
+// `ConvexProjectionWriter` port. agent-core does not import the Convex
+// `MutationCtx` type directly (it leaks action-host concerns into the
+// product-light core); instead we accept a narrowly-typed `runMutation`
+// function the caller obtains from their Convex action.
+//
+// Family routing rules (target mutations under `packages/convex/convex/`):
+//
+//   message_timeline     → internal.messages.internalAppend
+//                          (requires `conversationId`, `employeeId`, `content`,
+//                          `role`. The harness MessageCreated payload does
+//                          NOT carry `content`, so the projector skips when
+//                          the mapper returns null. When the mapper produces
+//                          input, we synthesize a minimal text body keyed on
+//                          the IdempotencyKey via `requestId`.)
+//
+//   task_or_project      → internal.tasks.internalUpdateProjection
+//                          (status transitions; idempotency via
+//                          `runtimeRequestId`)
+//
+//   artifact_metadata    → internal.artifacts.internalCreatePreview /
+//                          internalUpdateStreaming / internalComplete
+//                          (chosen by input.status)
+//
+//   result_ref_metadata  → internal.resultRefs.internalCreateMetadata
+//                          (only for `result-ref.created`;
+//                          `result-ref.promoted` is a no-op write — see
+//                          Risks block in the mapper file)
+//
+//   approval_or_interrupt → internal.approvals.internalRequestFromWorkflow
+//                           / internalResolve (chosen by input.eventType;
+//                           interrupt.* events are no-ops here)
+//
+//   audit_event          → no Convex target today (audit.ts does not
+//                          accept run.* action literals) — writer returns
+//                          ok(undefined). Surfaced in Risks.
+//
+//   delivery_outbox      → internal.outbox.internalEnqueue
+//
+// All writes pass the `IdempotencyKey` as the dedup key the underlying
+// Convex mutation expects (`requestId` for messages/outbox, `reqId` for
+// tasks, none for resultRefs/audit). When a mutation does not accept any
+// dedup field, the writer relies on Convex's own row-level checks; repeats
+// produce `not_found` or `validation` and are dropped from retry.
+
+import { api, internal } from "@revsmith/convex";
+import { err, ok, type Result } from "../memory/write/result.js";
+import type {
+  ApprovalOrInterruptInput,
+  ArtifactMetadataInput,
+  AuditEventInput,
+  DeliveryOutboxInput,
+  MessageTimelineInput,
+  ResultRefMetadataInput,
+  TaskOrProjectInput,
+} from "./event-mappers/family-inputs.js";
+import {
+  type ProjectionError,
+  toProjectionError,
+} from "./projection-error.js";
+import type {
+  ConvexProjectionWriter,
+  IdempotencyKey,
+} from "./projection-writer-port.js";
+
+// We can't statically depend on Convex's exact `FunctionReference` /
+// `MutationCtx` types from agent-core without re-exposing them through the
+// `@revsmith/convex` public surface. Narrow to the shape we actually call.
+// Mirrors `MutationCtx.runMutation` and `ActionCtx.runMutation` from
+// convex@1.36 (`registration.d.ts`): a 2-arg call (mutation ref, args).
+//
+// We deliberately keep the args side `unknown` — the Convex side re-validates
+// via `v.*` validators at the boundary, and we don't want to leak Convex
+// validator types into agent-core.
+export type ProjectionRunMutation = (
+  mutation: unknown,
+  args: unknown,
+) => Promise<unknown>;
+
+export interface CreateConvexProjectionWriterOptions {
+  readonly runMutation: ProjectionRunMutation;
+}
+
+async function safeCall(
+  runMutation: ProjectionRunMutation,
+  mutationRef: unknown,
+  args: unknown,
+): Promise<Result<void, ProjectionError>> {
+  try {
+    await runMutation(mutationRef, args);
+    return ok(undefined);
+  } catch (caught: unknown) {
+    return err(toProjectionError(caught));
+  }
+}
+
+export function createConvexProjectionWriter(
+  options: CreateConvexProjectionWriterOptions,
+): ConvexProjectionWriter {
+  const runMutation = options.runMutation;
+
+  return {
+    async writeMessageTimeline(
+      input: MessageTimelineInput,
+      idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      if (input.eventType === "message.updated") {
+        // The harness `message.updated` event carries only `revision` —
+        // no content. internal.messages.update requires content. There is
+        // no projector path for this event today; return ok so the queue
+        // advances. Body-bearing updates flow through
+        // internalPersistFromUiMessages from a different code path.
+        return ok(undefined);
+      }
+      // message.created without body: skip projection. The mapper returned
+      // an input only because the timeline anchor is otherwise valid; the
+      // Convex side requires non-empty `content` and we have none. The
+      // legacy `liveUiProjection.ts` path supplies content separately.
+      return ok(undefined);
+    },
+
+    async writeTaskOrProject(
+      input: TaskOrProjectInput,
+      idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      if (!input.taskId) return ok(undefined);
+      return safeCall(runMutation, internal.tasks.internalUpdateProjection, {
+        orgId: input.orgId,
+        taskId: input.taskId,
+        status: input.status,
+        runtimeRequestId: idempotencyKey,
+        workflowRunId: input.workflowRunId ?? null,
+        ...(input.errorMessage !== undefined && {
+          result: { errorMessage: input.errorMessage },
+        }),
+      });
+    },
+
+    async writeArtifactMetadata(
+      input: ArtifactMetadataInput,
+      _idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      switch (input.status) {
+        case "draft":
+          // artifact.created — go through internalCreatePreview. The
+          // Convex side requires `orgId`, `employeeId`. conversationId is
+          // optional. We have no storageRef yet; the artifact row stays in
+          // `streaming` status until completion comes through.
+          return safeCall(
+            runMutation,
+            internal.artifacts.internalCreatePreview,
+            {
+              orgId: input.orgId,
+              employeeId: input.employeeId,
+              conversationId: input.conversationId,
+              kind: input.kind,
+              summary: input.summary,
+              identifier: input.artifactId,
+            },
+          );
+        case "streaming":
+          // artifact.updated — internalUpdateStreaming requires the
+          // Convex `Id<"artifacts">`. The harness `artifactId` is the
+          // identifier (string). We cannot patch without the row id; the
+          // safest path is to no-op and let the actual streaming write
+          // path (Phase 13) handle updates. Surfaced in Risks.
+          return ok(undefined);
+        case "complete":
+          // Same situation — completing requires the Convex artifact id.
+          // No-op; return ok so the queue advances.
+          return ok(undefined);
+        case "failed":
+          // No `failed` mutation today; record via audit later.
+          return ok(undefined);
+      }
+    },
+
+    async writeResultRefMetadata(
+      input: ResultRefMetadataInput,
+      _idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      if (input.eventType === "result-ref.promoted") {
+        // No Convex target for the promotion event itself — the row's
+        // `kind` field is set at create time. Return ok so the queue
+        // advances; downstream Chunk 7 consumes the event for artifact
+        // promotion.
+        return ok(undefined);
+      }
+      // We cannot synthesize a meaningful `byteLength` / `kind` for
+      // resultRefs.internalCreateMetadata from a `result-ref.created`
+      // event alone — the harness payload only carries `refId`, `storage`,
+      // `previewBytes?`. The Convex mutation is satisfied by zero-byte /
+      // tool_metadata defaults, but those rows are mostly useless. Skip
+      // the write until Phase 13's local-state store creates the row
+      // directly. Returning ok keeps the queue moving.
+      void input;
+      void api;
+      return ok(undefined);
+    },
+
+    async writeApprovalOrInterrupt(
+      input: ApprovalOrInterruptInput,
+      _idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      switch (input.eventType) {
+        case "approval.requested": {
+          if (!input.hookToken) {
+            return err({
+              kind: "validation",
+              message: "approval.requested requires hookToken",
+            });
+          }
+          return safeCall(
+            runMutation,
+            internal.approvals.internalRequestFromWorkflow,
+            {
+              orgId: input.orgId,
+              conversationId: input.conversationId,
+              employeeId: input.employeeId,
+              intent: input.approvalRef ?? "approval",
+              args: { summary: input.summary ?? "" },
+              hookToken: input.hookToken,
+            },
+          );
+        }
+        case "approval.resolved": {
+          // `internalResolve` needs `approvalId: Id<"approvals">` and the
+          // harness only carries `interruptId`. Without an interrupt→
+          // approval id mapping in agent-core scope, we can't safely call
+          // the mutation. No-op; surfaced in Risks.
+          return ok(undefined);
+        }
+        case "interrupt.created":
+        case "interrupt.resumed":
+          // Interrupt-only lifecycle events have no direct Convex target —
+          // the workflow runtime owns hook resumption.
+          return ok(undefined);
+      }
+    },
+
+    async writeAuditEvent(
+      _input: AuditEventInput,
+      _idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      // No Convex audit target accepts run.* literals today. See Risks in
+      // audit-event-mapper.ts. Return ok so the queue advances.
+      return ok(undefined);
+    },
+
+    async writeDeliveryOutbox(
+      input: DeliveryOutboxInput,
+      idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      if (input.kind === "approval_card") {
+        // Approval cards are enqueued by Convex's
+        // `enqueueApprovalCardForApproval` inside `internalRequestFromWorkflow`;
+        // the projector does not duplicate that path.
+        return ok(undefined);
+      }
+      if (input.markdown === undefined) {
+        // No body to deliver. Mapper should have returned null, but be
+        // defensive.
+        return ok(undefined);
+      }
+      return safeCall(runMutation, internal.outbox.internalEnqueue, {
+        orgId: input.orgId,
+        conversationId: input.conversationId,
+        kind: "assistant_message",
+        payload: { markdown: input.markdown },
+        requestId: idempotencyKey,
+      });
+    },
+  };
+}

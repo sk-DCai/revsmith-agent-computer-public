@@ -13,6 +13,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@revsmith/agent-harness": "workspace:*",
+    "@revsmith/convex": "workspace:*",
+    "@revsmith/shared": "workspace:*",
     "zod": "4.3.6"
   },
   "devDependencies": {
