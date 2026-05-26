@@ -84,9 +84,31 @@ export function createSqliteStore(options: SqliteStoreOptions): SqliteStore {
   const dbPath = resolveDbPath({ dir: parsed.dir, filename: parsed.filename });
   // Ensure the parent dir of the filename exists too (in case filename has
   // path separators, though the default does not).
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const dbDir = path.dirname(dbPath);
+  fs.mkdirSync(dbDir, { recursive: true });
+
+  // Security H2 (Phase 05 review): restrict the containing directory to owner
+  // access. Combined with the per-file chmod below this enforces
+  // single-writer-process access (R7) at the filesystem layer on POSIX hosts.
+  // chmod is a no-op on Windows; we ignore that case rather than branching.
+  try {
+    fs.chmodSync(dbDir, 0o700);
+  } catch {
+    // Non-POSIX FS or insufficient perms — not fatal; the parent dir is
+    // typically `userData` which already has user-scoped perms on macOS.
+  }
 
   const db = new Database(dbPath, { readonly: parsed.readonly });
+
+  // Security H2: clamp the DB file itself to owner read/write. Applied even
+  // for readonly opens so subsequent writers inherit safe perms when the file
+  // is reopened read-write. WAL/SHM sidecar files inherit the directory's
+  // umask; restricting the dir above protects them.
+  try {
+    fs.chmodSync(dbPath, 0o600);
+  } catch {
+    // See above — non-fatal on non-POSIX FS.
+  }
 
   // DP-05-f: crash-recovery pragmas. Order matters for `journal_mode`: WAL must
   // be set before the first write. `foreign_keys` must be reapplied per

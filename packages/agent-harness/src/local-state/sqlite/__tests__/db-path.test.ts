@@ -24,4 +24,19 @@ describe("resolveDbPath", () => {
   it("rejects an empty filename when provided explicitly", () => {
     expect(() => resolveDbPath({ dir: "/tmp", filename: "" })).toThrow();
   });
+
+  // Security H-1 (Phase 05 review): the filename must not escape `dir`.
+  it.each([
+    ["..", "dot-dot"],
+    [".", "dot"],
+    ["../evil", "parent-traversal"],
+    ["a/b", "forward slash"],
+    ["a\\b", "backslash"],
+    ["/abs", "leading slash"],
+    ["foo bar", "space"],
+    ["foo\0bar", "null byte"],
+    ["a".repeat(65), "over length cap"],
+  ])("rejects unsafe filename %s (%s)", (filename) => {
+    expect(() => resolveDbPath({ dir: "/tmp", filename })).toThrow();
+  });
 });

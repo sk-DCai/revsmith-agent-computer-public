@@ -89,15 +89,48 @@ export interface CreateEnvKeyProviderOptions {
 
 const DEFAULT_ENV_VAR = "REVSMITH_LOCAL_STATE_KEK";
 
+// Security M4 (Phase 05 review): `Buffer.from(str, "base64")` silently drops
+// invalid characters (including whitespace from a copy-paste mishap) and
+// returns a possibly-short buffer. `Buffer.from(str, "hex")` stops at the
+// first non-hex character. Both behaviors mean a misconfigured operator can
+// silently end up with a key derived from sanitized input that differs from
+// what they typed. We pre-validate the alphabet before decoding so the
+// failure mode is "wrong format" instead of "decoded to a value you didn't
+// expect".
+const BASE64_RE = /^[A-Za-z0-9+/]+=*$/;
+const HEX_RE = /^[0-9A-Fa-f]+$/;
+
 function decodeKey(
   raw: string,
   encoding: "base64" | "hex",
 ): Result<Uint8Array, HarnessError> {
-  // `Buffer.from(str, "base64")` silently drops invalid characters and
-  // returns a (possibly short) buffer; we MUST length-check afterwards.
-  // `Buffer.from(str, "hex")` stops at the first non-hex character and
-  // returns whatever it managed to parse. The length check below catches
-  // both failure modes.
+  if (encoding === "base64") {
+    if (!BASE64_RE.test(raw)) {
+      return err({
+        kind: "validation_error",
+        path: ["key"],
+        message:
+          "KEK base64 string must contain only [A-Za-z0-9+/] characters with optional trailing '=' padding; no whitespace or other characters allowed",
+      });
+    }
+  } else {
+    // hex: must be exactly 64 chars to decode to 32 bytes.
+    if (raw.length !== KEY_LENGTH_BYTES * 2) {
+      return err({
+        kind: "validation_error",
+        path: ["key"],
+        message: `KEK hex string must be exactly ${KEY_LENGTH_BYTES * 2} characters; got ${raw.length}`,
+      });
+    }
+    if (!HEX_RE.test(raw)) {
+      return err({
+        kind: "validation_error",
+        path: ["key"],
+        message: "KEK hex string must contain only [0-9A-Fa-f] characters",
+      });
+    }
+  }
+
   let buf: Buffer;
   try {
     buf = Buffer.from(raw, encoding);
@@ -239,17 +272,22 @@ export function createAesGcmAdapter(
       const decipher = createDecipheriv("aes-256-gcm", key, nonce);
       decipher.setAuthTag(tag);
       plaintext = Buffer.concat([decipher.update(ct), decipher.final()]);
-    } catch (caught) {
+    } catch (_caught) {
       // GCM tag verification throws here on (a) wrong key, (b) tampered
       // ciphertext, (c) tampered tag. All three are caller-visible failures
       // and indistinguishable at this layer; map to `validation_error` so the
       // caller can reject the row without crashing.
+      //
+      // Security M-1 (Phase 05 review): do NOT echo the underlying crypto
+      // error message verbatim into `HarnessError.message` — future Node /
+      // openssl versions may leak cipher state, partial buffers, or
+      // parameter detail. The caller cannot distinguish wrong-key from
+      // tampered-ciphertext anyway, so a fixed string is strictly more
+      // useful and strictly less leaky.
       return err({
         kind: "validation_error",
         path: ["ciphertext"],
-        message: `decryption authentication failed: ${
-          caught instanceof Error ? caught.message : String(caught)
-        }`,
+        message: "ciphertext authentication failed",
       });
     }
     return ok(

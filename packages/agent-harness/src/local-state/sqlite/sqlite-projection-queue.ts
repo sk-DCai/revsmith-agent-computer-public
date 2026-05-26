@@ -153,6 +153,10 @@ export function createSqliteProjectionQueue(
   const selectBatchStmt = store.prepare<[number], ProjectionQueueRow>(
     SELECT_BATCH_SQL,
   );
+  // Code H-2 / DB C1 (Phase 05 review): hoist the per-batch DELETE so
+  // `flush()` does not re-prepare on every call. Consistent with `insertStmt`
+  // and `selectBatchStmt` above.
+  const deleteByIdStmt = store.prepare<[string], unknown>(DELETE_BY_ID_SQL);
 
   async function enqueue(
     item: ProjectionQueueItem,
@@ -271,10 +275,9 @@ export function createSqliteProjectionQueue(
     // handler ack and this DELETE will re-flush the items on next start; that
     // is intentional and the contract requires handler idempotency.
     try {
-      store.transaction((tx: SqliteTx) => {
-        const del = tx.prepare<[string], unknown>(DELETE_BY_ID_SQL);
+      store.transaction((_tx: SqliteTx) => {
         for (const itemId of itemIdsToDelete) {
-          del.run(itemId);
+          deleteByIdStmt.run(itemId);
         }
       });
     } catch (caught) {

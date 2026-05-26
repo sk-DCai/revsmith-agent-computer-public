@@ -171,6 +171,20 @@ export function createSqliteRefStore(
   const selectRefExistsStmt = store.prepare<[string], ResultRefExistsRow>(
     SELECT_REF_EXISTS_SQL,
   );
+  // DB review C1 / Code H-2 (Phase 05 review): hoist write statements to
+  // factory time so transaction bodies do not call `tx.prepare` per
+  // invocation. better-sqlite3 prepared statements are connection-scoped and
+  // safe to reuse inside `store.transaction(...)` callbacks.
+  const insertRefStmt = store.prepare<InsertRefBind, unknown>(INSERT_REF_SQL);
+  const insertBodyStmt = store.prepare<InsertBodyBind, unknown>(INSERT_BODY_SQL);
+  const updatePromoteStmt = store.prepare<
+    [string, string, string],
+    unknown
+  >(UPDATE_PROMOTE_SQL);
+  const deleteBodyStmt = store.prepare<[string], unknown>(DELETE_BODY_SQL);
+  const markLocalBodyDeletedStmt = store.prepare<[string, string], unknown>(
+    UPDATE_LOCAL_BODY_DELETED_SQL,
+  );
 
   async function sealIfNeeded(
     plaintext: Uint8Array,
@@ -213,9 +227,8 @@ export function createSqliteRefStore(
     const previewText = args.previewText ?? null;
 
     try {
-      store.transaction((tx: SqliteTx) => {
-        const insertRef = tx.prepare<InsertRefBind, unknown>(INSERT_REF_SQL);
-        insertRef.run(
+      store.transaction((_tx: SqliteTx) => {
+        insertRefStmt.run(
           refId,
           args.agentRunId,
           storage.kind,
@@ -230,8 +243,7 @@ export function createSqliteRefStore(
           now,
         );
         if (args.kind === "local_state") {
-          const insertBody = tx.prepare<InsertBodyBind, unknown>(INSERT_BODY_SQL);
-          insertBody.run(refId, bodyBytes, mediaType, now);
+          insertBodyStmt.run(refId, bodyBytes, mediaType, now);
         }
       });
     } catch (caught) {
@@ -289,19 +301,11 @@ export function createSqliteRefStore(
     const now = new Date().toISOString();
 
     try {
-      store.transaction((tx: SqliteTx) => {
-        const updatePromote = tx.prepare<
-          [string, string, string],
-          unknown
-        >(UPDATE_PROMOTE_SQL);
-        updatePromote.run(target.kind, storageJson, refId);
+      store.transaction((_tx: SqliteTx) => {
+        updatePromoteStmt.run(target.kind, storageJson, refId);
         if (target.kind !== "local_state") {
-          const deleteBody = tx.prepare<[string], unknown>(DELETE_BODY_SQL);
-          deleteBody.run(refId);
-          const markDeleted = tx.prepare<[string, string], unknown>(
-            UPDATE_LOCAL_BODY_DELETED_SQL,
-          );
-          markDeleted.run(now, refId);
+          deleteBodyStmt.run(refId);
+          markLocalBodyDeletedStmt.run(now, refId);
         }
       });
     } catch (caught) {
@@ -318,15 +322,11 @@ export function createSqliteRefStore(
   ): Promise<Result<void, HarnessError>> {
     const now = new Date().toISOString();
     try {
-      store.transaction((tx: SqliteTx) => {
+      store.transaction((_tx: SqliteTx) => {
         // Idempotent: deleting a non-existent body / non-existent ref is a
         // no-op (matches the in-memory `byId.delete(refId)` semantics).
-        const deleteBody = tx.prepare<[string], unknown>(DELETE_BODY_SQL);
-        deleteBody.run(refId);
-        const markDeleted = tx.prepare<[string, string], unknown>(
-          UPDATE_LOCAL_BODY_DELETED_SQL,
-        );
-        markDeleted.run(now, refId);
+        deleteBodyStmt.run(refId);
+        markLocalBodyDeletedStmt.run(now, refId);
       });
     } catch (caught) {
       return err(

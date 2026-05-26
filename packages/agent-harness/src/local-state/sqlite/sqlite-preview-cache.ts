@@ -46,6 +46,13 @@ export type { BodyEncryptionAdapter };
 export const PREVIEW_CACHE_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB
 export const PREVIEW_CACHE_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7d
 
+// Code H-1 (Phase 05 review): cap LRU candidate scan so a pathological cache
+// with millions of tiny entries cannot blow the heap / event loop. At the 256
+// MiB byte budget and a 1 KiB minimum row, the cache cannot reach this many
+// rows under normal use; the cap exists purely as a safety rail. Mirrors
+// `LRU_CANDIDATES_HARD_LIMIT` in `retention.ts`.
+const EVICTION_CANDIDATES_HARD_LIMIT = 10000;
+
 interface PreviewCacheRow {
   readonly bytes: Buffer | Uint8Array;
   readonly media_type: string | null;
@@ -84,11 +91,11 @@ const DELETE_SQL = "DELETE FROM preview_cache WHERE cache_key = ?";
 const SUM_BYTES_SQL =
   "SELECT SUM(byte_size) AS total FROM preview_cache";
 
-// Candidates ordered by LRU (oldest `accessed_at` first). We pull all rows in
-// one shot because the table is bounded by `maxBytes` (256 MiB default) — a
-// streaming iterator would acquire a long read lock for no real benefit.
+// Candidates ordered by LRU (oldest `accessed_at` first). Capped at
+// EVICTION_CANDIDATES_HARD_LIMIT to bound peak heap on pathological tables;
+// see Code H-1 review note.
 const EVICTION_CANDIDATES_SQL =
-  "SELECT cache_key, byte_size FROM preview_cache ORDER BY accessed_at ASC";
+  "SELECT cache_key, byte_size FROM preview_cache ORDER BY accessed_at ASC LIMIT ?";
 
 export interface CreateSqlitePreviewCacheOptions {
   readonly store: SqliteStore;
@@ -119,9 +126,13 @@ export function createSqlitePreviewCache(
   const touchStmt = store.prepare<[string, string], unknown>(TOUCH_ACCESSED_SQL);
   const deleteStmt = store.prepare<[string], unknown>(DELETE_SQL);
   const sumBytesStmt = store.prepare<[], SumRow>(SUM_BYTES_SQL);
-  const evictionCandidatesStmt = store.prepare<[], EvictionCandidateRow>(
+  const evictionCandidatesStmt = store.prepare<[number], EvictionCandidateRow>(
     EVICTION_CANDIDATES_SQL,
   );
+  // Code L-2 / DB review (Phase 05 review): hoist `upsertStmt` to factory
+  // time so `put()` is consistent with the rest of the file (selectStmt,
+  // touchStmt, etc.) and avoids a prepared-statement lookup per write.
+  const upsertStmt = store.prepare<UpsertBind, unknown>(UPSERT_SQL);
 
   async function sealIfNeeded(
     plaintext: Uint8Array,
@@ -142,11 +153,14 @@ export function createSqlitePreviewCache(
     const total = totalRow?.total ?? 0;
     if (total <= maxBytes) return;
 
-    // Pull all rows in LRU order, walk forward summing the *current* total
-    // downward as we mark candidates for eviction, stop once we're under
-    // budget. Then delete the marked keys in a single transaction so the
-    // budget restoration is atomic w.r.t. concurrent reads.
-    const candidates = evictionCandidatesStmt.all();
+    // Pull up to EVICTION_CANDIDATES_HARD_LIMIT rows in LRU order, walk
+    // forward summing the *current* total downward as we mark candidates for
+    // eviction, stop once we're under budget. Then delete the marked keys in
+    // a single transaction so the budget restoration is atomic w.r.t.
+    // concurrent reads.
+    const candidates = evictionCandidatesStmt.all(
+      EVICTION_CANDIDATES_HARD_LIMIT,
+    );
     const toDelete: string[] = [];
     let projected = total;
     for (const cand of candidates) {
@@ -156,10 +170,13 @@ export function createSqlitePreviewCache(
     }
     if (toDelete.length === 0) return;
 
-    store.transaction((tx: SqliteTx) => {
-      const del = tx.prepare<[string], unknown>(DELETE_SQL);
+    // DB review C1 / Code H-2 (Phase 05 review): reuse the hoisted
+    // `deleteStmt` rather than `tx.prepare(DELETE_SQL)` per call. better-
+    // sqlite3 prepared statements are connection-scoped and safe to reuse
+    // inside transactions.
+    store.transaction((_tx: SqliteTx) => {
       for (const key of toDelete) {
-        del.run(key);
+        deleteStmt.run(key);
       }
     });
   }
@@ -194,7 +211,6 @@ export function createSqlitePreviewCache(
         accessedAt,
         byteSize,
       ];
-      const upsertStmt = store.prepare<UpsertBind, unknown>(UPSERT_SQL);
       upsertStmt.run(...bind);
     } catch (caught) {
       return err(

@@ -83,6 +83,9 @@ export function createSqliteReplaySnapshots(
   const loadAtStmt = store.prepare<[string, number], ReplaySnapshotRow>(
     LOAD_AT_SQL,
   );
+  // DB review C1 (Phase 05 review): hoist write statements to factory time.
+  const upsertStmt = store.prepare<UpsertBind, unknown>(UPSERT_SQL);
+  const pruneStmt = store.prepare<PruneBind, unknown>(PRUNE_SQL);
 
   async function save(
     args: ReplaySnapshotSaveArgs,
@@ -103,11 +106,9 @@ export function createSqliteReplaySnapshots(
     const createdAt = now().toISOString();
 
     try {
-      store.transaction((tx: SqliteTx) => {
-        const upsert = tx.prepare<UpsertBind, unknown>(UPSERT_SQL);
-        upsert.run(args.agentRunId, args.seq, snapshotJson, createdAt);
-        const prune = tx.prepare<PruneBind, unknown>(PRUNE_SQL);
-        prune.run(args.agentRunId, args.agentRunId, keepPerRun);
+      store.transaction((_tx: SqliteTx) => {
+        upsertStmt.run(args.agentRunId, args.seq, snapshotJson, createdAt);
+        pruneStmt.run(args.agentRunId, args.agentRunId, keepPerRun);
       });
     } catch (caught) {
       return err(

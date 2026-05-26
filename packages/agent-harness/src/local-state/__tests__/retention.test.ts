@@ -282,14 +282,18 @@ describe("applyRetention - audit_purge_log entries", () => {
       .all();
 
     // Defaults: stream_ledger + shell_logs + preview_cache + replay_snapshots
-    // (4 entries; result_ref_bodies is gated off by default).
-    expect(audit.length).toBe(4);
+    // + result_ref_bodies (5 entries; result_ref_bodies emits a "skipped"
+    // audit row when its opt-in gate is off, per Phase 05 review fix to keep
+    // the audit table the authoritative record of every retention pass).
+    expect(audit.length).toBe(5);
     const map = new Map(audit.map((a) => [a.class_name, a.rows_purged]));
     expect(map.get("stream_ledger")).toBe(1);
     expect(map.get("shell_logs")).toBe(1);
     // No preview cache or replay snapshots inserted -> 0.
     expect(map.get("preview_cache")).toBe(0);
     expect(map.get("replay_snapshots")).toBe(0);
+    // Gated-off body purge still emits a 0-row audit entry.
+    expect(map.get("result_ref_bodies")).toBe(0);
   });
 });
 
@@ -310,7 +314,11 @@ describe("applyRetention - result_ref_bodies opt-in gate (DP-05-e)", () => {
     if (!r.isOk()) throw new Error("apply failed");
 
     expect(countRows("result_ref_bodies")).toBe(1);
-    expect(auditByClass(r.value, "result_ref_bodies")).toBeUndefined();
+    // Gated off -> the audit entry exists but reports 0 rows purged with a
+    // "skipped: ..." reason (Phase 05 review: audit completeness).
+    const entry = auditByClass(r.value, "result_ref_bodies");
+    expect(entry?.rowsPurged).toBe(0);
+    expect(entry?.reason).toMatch(/^skipped:/);
   });
 
   it("with purgeResultRefBodies=true, deletes ONLY bodies whose parent ref is marked deleted", async () => {
@@ -518,19 +526,20 @@ describe("createRetentionRunner", () => {
   });
 });
 
-// Final sanity: a no-op retention pass (empty DB) writes 4 zero-count rows
-// and returns ok. Guards against the runner accidentally throwing on an empty
+// Final sanity: a no-op retention pass (empty DB) writes 5 zero-count rows
+// (one per class, including the gated-off result_ref_bodies skip-row) and
+// returns ok. Guards against the runner accidentally throwing on an empty
 // table.
 describe("applyRetention - empty DB", () => {
-  it("returns 4 zero-count audit entries on an empty DB", async () => {
+  it("returns 5 zero-count audit entries on an empty DB", async () => {
     const r = await applyRetention({ store, now: NOW });
     expect(r.isOk()).toBe(true);
     if (!r.isOk()) return;
-    expect(r.value.length).toBe(4);
+    expect(r.value.length).toBe(5);
     for (const e of r.value) expect(e.rowsPurged).toBe(0);
     // The audit log must have exactly the same entries; ok(...) value is the
     // truth source.
-    expect(countRows("audit_purge_log")).toBe(4);
+    expect(countRows("audit_purge_log")).toBe(5);
     // Sanity: `ok` import is used (silence noUnusedLocals).
     expect(typeof ok).toBe("function");
   });
