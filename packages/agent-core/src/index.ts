@@ -359,12 +359,48 @@ export { createManualOnlyPolicy } from "./artifact-promotion/policies/manual-onl
 export { createNeverPromotePolicy } from "./artifact-promotion/policies/never.js";
 
 export {
+  createAutoPromoteUserFacingPolicy,
+  DEFAULT_AUTO_PROMOTE_MAX_BYTES,
+  type AutoPromoteUserFacingOptions,
+} from "./artifact-promotion/policies/auto-promote-user-facing.js";
+
+export { chainPolicies } from "./artifact-promotion/chain-policies.js";
+
+export {
   ArtifactPromotionCandidateEventSchema,
   handleArtifactPromotion,
   type ArtifactPromotionCandidateEvent,
   type ArtifactPromotionOutcome,
   type HandleArtifactPromotionOptions,
 } from "./artifact-promotion/promotion-handler.js";
+
+export {
+  mapResultRefPromotedToArtifactCandidate,
+  ResultRefPromotedPayloadShapeSchema,
+  ResultRefPromotionMetadataSchema,
+  type MapResultRefPromotedInput,
+  type ResultRefPromotedPayloadShape,
+  type ResultRefPromotionMapperError,
+  type ResultRefPromotionMetadata,
+} from "./projection/event-mappers/result-ref-promotion-mapper.js";
+
+export {
+  ARTIFACT_APPROVAL_REFS,
+  ArtifactApprovalRefSchema,
+  type ArtifactApprovalRef,
+} from "./approvals/artifact-refs.js";
+
+export {
+  buildEditProposalDescriptor,
+  EDIT_PROPOSAL_MODES,
+  EditProposalDescriptorSchema,
+  EditProposalModeSchema,
+  MAX_EDIT_PROPOSAL_BYTES,
+  type BuildEditProposalInput,
+  type EditProposalDescriptor,
+  type EditProposalError,
+  type EditProposalMode,
+} from "./approvals/edit-proposal.js";
 
 export {
   ModelUsageInputSchema,
