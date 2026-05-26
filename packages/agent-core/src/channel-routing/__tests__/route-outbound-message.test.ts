@@ -99,6 +99,12 @@ describe("routeOutboundMessage", () => {
       conversationId: "conv-1",
       kind: "assistant_message",
       markdown: "Hello there.",
+      target: {
+        channelBindingId: "binding-slack-1",
+        senderId: "U123",
+        format: "markdown",
+        replyToMessageId: "1700000000.000100",
+      },
     });
   });
 
@@ -298,6 +304,11 @@ describe("routeOutboundMessage", () => {
       actionToken: "token-1",
       intent: "send_email",
       riskLevel: "high",
+      target: {
+        channelBindingId: "b",
+        senderId: "agent",
+        format: "card",
+      },
     });
   });
 

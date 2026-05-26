@@ -264,6 +264,16 @@ export type AuditEventInput = z.infer<typeof AuditEventInputSchema>;
 
 export const OutboxKindSchema = z.enum(["assistant_message", "approval_card"]);
 
+const DeliveryTargetPayloadSchema = z
+  .object({
+    channelBindingId: BoundedIdSchema,
+    senderId: BoundedIdSchema,
+    format: z.enum(["text", "markdown", "card"]),
+    recipientHints: z.array(ShortStringSchema).max(8).optional(),
+    replyToMessageId: ShortStringSchema.optional(),
+  })
+  .strict();
+
 export const DeliveryOutboxInputSchema = z
   .object({
     orgId: BoundedIdSchema,
@@ -277,6 +287,7 @@ export const DeliveryOutboxInputSchema = z
     actionToken: ShortStringSchema.optional(),
     intent: ShortStringSchema.optional(),
     riskLevel: z.enum(["low", "medium", "high", "critical"]).optional(),
+    target: DeliveryTargetPayloadSchema.optional(),
   })
   .strict();
 

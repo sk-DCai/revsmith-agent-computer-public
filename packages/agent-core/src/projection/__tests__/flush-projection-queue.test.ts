@@ -224,10 +224,12 @@ describe("flushProjectionQueue", () => {
     });
 
     expect(result.ok).toBe(true);
-    // First item flushed, second skipped because of abort.
+    // The first writer call may already have reached Convex, but the batch is
+    // not acknowledged because the second item was not processed. Idempotency
+    // makes the first item safe to retry.
     if (result.ok) {
-      expect(result.value.flushed).toBe(1);
-      expect(result.value.failed).toBe(0);
+      expect(result.value.flushed).toBe(0);
+      expect(result.value.failed).toBe(1);
     }
     expect(calls).toBe(1);
   });
@@ -260,5 +262,46 @@ describe("flushProjectionQueue", () => {
       expect(result.value.flushed).toBe(0);
       expect(result.value.failed).toBe(1);
     }
+  });
+
+  it("flushes direct delivery_outbox payloads produced by channel routing", async () => {
+    const queue = createInMemoryProjectionQueue();
+    await queue.enqueue(
+      queueItem("delivery_outbox", 1, {
+        orgId: "org-1",
+        conversationId: "conv-1",
+        kind: "assistant_message",
+        markdown: "hello",
+        target: {
+          channelBindingId: "binding-1",
+          senderId: "sender-1",
+          format: "markdown",
+        },
+      }),
+    );
+
+    const writeDeliveryOutbox = vi.fn().mockResolvedValue(ok(undefined));
+    const writer = noopWriter({ writeDeliveryOutbox });
+
+    const result = await flushProjectionQueue({
+      queue,
+      writer,
+      context,
+      sleep: async () => {},
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.flushed).toBe(1);
+      expect(result.value.failed).toBe(0);
+    }
+    expect(writeDeliveryOutbox).toHaveBeenCalledTimes(1);
+    expect(writeDeliveryOutbox.mock.calls[0]?.[0]).toMatchObject({
+      markdown: "hello",
+      target: {
+        channelBindingId: "binding-1",
+        senderId: "sender-1",
+      },
+    });
   });
 });

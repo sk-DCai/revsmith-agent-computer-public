@@ -74,27 +74,14 @@ export function mapArtifactMetadataEvent(
       };
       break;
     case "artifact.updated":
-      candidate = {
-        ...base,
-        eventType: "artifact.updated",
-        artifactId: event.payload.artifactId,
-        status: "streaming",
-        // `kind` is not carried on update events; default to "unknown" so
-        // the Input shape stays well-typed. The Convex update mutation
-        // ignores `kind` if absent.
-        kind: "unknown",
-        revision: event.payload.revision,
-      };
-      break;
+      // `kind` and the Convex artifact id are not carried on update events.
+      // Do not fabricate them; a later lifecycle path must join durable
+      // artifact state before projecting this event.
+      return null;
     case "artifact.completed":
-      candidate = {
-        ...base,
-        eventType: "artifact.completed",
-        artifactId: event.payload.artifactId,
-        status: "complete",
-        kind: "unknown",
-      };
-      break;
+      // Completion has the same issue: the event only carries the harness
+      // artifact id, not the Convex row id or completion pointer.
+      return null;
   }
 
   const parsed = ArtifactMetadataInputSchema.safeParse(candidate);

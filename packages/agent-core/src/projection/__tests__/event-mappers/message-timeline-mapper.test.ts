@@ -73,17 +73,8 @@ describe("mapMessageTimelineEvent", () => {
     });
   });
 
-  it("maps message.updated using revision and default role=assistant", () => {
+  it("returns null for message.updated because role/kind/body are absent", () => {
     const result = mapMessageTimelineEvent(messageUpdatedEvent, baseContext);
-    expect(result).toEqual({
-      eventType: "message.updated",
-      orgId: "org-1",
-      employeeId: "emp-1",
-      conversationId: "conv-1",
-      messageId: "msg-1",
-      role: "assistant",
-      kind: "chat",
-      revision: 3,
-    });
+    expect(result).toBeNull();
   });
 });

@@ -25,7 +25,9 @@ import type {
   ProjectionQueuePort,
 } from "@revsmith/agent-harness";
 import { AgentRunEventSchema, type AgentRunEvent } from "@revsmith/agent-harness";
+import { ArtifactDraftSchema } from "../artifact-promotion/artifact-draft.js";
 import { err, ok, type Result } from "../memory/write/result.js";
+import { PromotedTaskDraftSchema } from "../task-promotion/promoted-task-draft.js";
 import { mapApprovalOrInterruptEvent } from "./event-mappers/approval-or-interrupt-mapper.js";
 import { mapArtifactMetadataEvent } from "./event-mappers/artifact-metadata-mapper.js";
 import { mapAuditEvent } from "./event-mappers/audit-event-mapper.js";
@@ -44,6 +46,7 @@ import {
   type IdempotencyKey,
   type ProjectionContext,
 } from "./projection-writer-port.js";
+import { DeliveryOutboxInputSchema } from "./event-mappers/family-inputs.js";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_BASE_DELAY_MS = 200;
@@ -96,6 +99,23 @@ const HARNESS_HANDLER_OK = (() => {
   return sentinel as unknown as Awaited<ReturnType<ProjectionFlushHandler>>;
 })();
 
+const HARNESS_HANDLER_FAILED = (() => {
+  const sentinel = {
+    error: {
+      kind: "validation_error",
+      path: ["projection_queue"],
+      message: "projection batch contains failed or unprocessed items",
+    } satisfies HarnessError,
+    isOk(): boolean {
+      return false;
+    },
+    isErr(): boolean {
+      return true;
+    },
+  };
+  return sentinel as unknown as Awaited<ReturnType<ProjectionFlushHandler>>;
+})();
+
 function backoffDelay(
   attempt: number,
   baseMs: number,
@@ -125,39 +145,103 @@ async function writeForItem(
   switch (item.itemKind) {
     case "message_timeline": {
       const input = mapMessageTimelineEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce message_timeline projection`,
+        });
+      }
       return writer.writeMessageTimeline(input, idempotencyKey);
     }
     case "task_or_project": {
       const input = mapTaskOrProjectEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce task_or_project projection`,
+        });
+      }
       return writer.writeTaskOrProject(input, idempotencyKey);
     }
     case "artifact_metadata": {
       const input = mapArtifactMetadataEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce artifact_metadata projection`,
+        });
+      }
       return writer.writeArtifactMetadata(input, idempotencyKey);
     }
     case "result_ref_metadata": {
       const input = mapResultRefMetadataEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce result_ref_metadata projection`,
+        });
+      }
       return writer.writeResultRefMetadata(input, idempotencyKey);
     }
     case "approval_or_interrupt": {
       const input = mapApprovalOrInterruptEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce approval_or_interrupt projection`,
+        });
+      }
       return writer.writeApprovalOrInterrupt(input, idempotencyKey);
     }
     case "audit_event": {
       const input = mapAuditEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce audit_event projection`,
+        });
+      }
       return writer.writeAuditEvent(input, idempotencyKey);
     }
     case "delivery_outbox": {
       const input = mapDeliveryOutboxEvent(event, context);
-      if (input === null) return ok(undefined);
+      if (input === null) {
+        return err({
+          kind: "validation",
+          message: `event ${event.type} cannot produce delivery_outbox projection`,
+        });
+      }
       return writer.writeDeliveryOutbox(input, idempotencyKey);
     }
+  }
+}
+
+async function writeDirectPayloadForItem(
+  item: ProjectionQueueItem,
+  writer: ConvexProjectionWriter,
+  idempotencyKey: IdempotencyKey,
+): Promise<Result<void, ProjectionError> | null> {
+  switch (item.itemKind) {
+    case "task_or_project": {
+      const parsed = PromotedTaskDraftSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeTaskOrProject(parsed.data, idempotencyKey);
+    }
+    case "artifact_metadata": {
+      const parsed = ArtifactDraftSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeArtifactMetadata(parsed.data, idempotencyKey);
+    }
+    case "delivery_outbox": {
+      const parsed = DeliveryOutboxInputSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeDeliveryOutbox(parsed.data, idempotencyKey);
+    }
+    case "message_timeline":
+    case "approval_or_interrupt":
+    case "result_ref_metadata":
+    case "audit_event":
+      return null;
   }
 }
 
@@ -170,13 +254,6 @@ async function dispatchWithRetry(
   abortSignal: AbortSignal | undefined,
 ): Promise<Result<void, ProjectionError>> {
   const event = parseEvent(item.payload);
-  if (event === null) {
-    return err({
-      kind: "validation",
-      message: `projection-queue item ${item.itemId} payload is not an AgentRunEvent`,
-    });
-  }
-
   const idempotencyKey = buildIdempotencyKey({
     agentRunId: item.agentRunId,
     seq: item.seq,
@@ -201,7 +278,18 @@ async function dispatchWithRetry(
     }
     let result: Result<void, ProjectionError>;
     try {
-      result = await writeForItem(item, event, writer, context, idempotencyKey);
+      const directResult =
+        event === null
+          ? await writeDirectPayloadForItem(item, writer, idempotencyKey)
+          : null;
+      result =
+        directResult ??
+        (event === null
+          ? err({
+              kind: "validation",
+              message: `projection-queue item ${item.itemId} payload is not an AgentRunEvent or supported direct projection payload`,
+            })
+          : await writeForItem(item, event, writer, context, idempotencyKey));
     } catch (caught: unknown) {
       result = err(toProjectionError(caught));
     }
@@ -237,11 +325,15 @@ export async function flushProjectionQueue(
 
   let flushed = 0;
   let failed = 0;
+  let batchRejected = false;
 
   const handlerResult = await options.queue.flush(
     async (batch) => {
       for (const item of batch) {
-        if (isAborted(options.abortSignal)) break;
+        if (isAborted(options.abortSignal)) {
+          batchRejected = true;
+          break;
+        }
         const itemResult = await dispatchWithRetry(
           item,
           options.writer,
@@ -254,13 +346,15 @@ export async function flushProjectionQueue(
           flushed += 1;
         } else {
           failed += 1;
+          batchRejected = true;
+          break;
         }
       }
-      // We always return ok so the harness queue removes the batch — failures
-      // are reflected in our returned `failed` counter. The harness ledger
-      // retains the source event for replay/audit; the projection queue is
-      // not the system of record (per projection-queue-contract.md).
-      return HARNESS_HANDLER_OK;
+      // Return an error if any item failed or if abort left part of the batch
+      // unprocessed. The harness queue keeps the entire batch on handler
+      // failure; already-written items are safe to retry because every writer
+      // call carries the item idempotency key.
+      return batchRejected ? HARNESS_HANDLER_FAILED : HARNESS_HANDLER_OK;
     },
     { maxBatch: options.maxBatch },
   );
@@ -269,6 +363,9 @@ export async function flushProjectionQueue(
     const harnessErr = (handlerResult as unknown as { error: HarnessError })
       .error;
     return err(toProjectionError(harnessErr));
+  }
+  if (handlerResult.isOk() && batchRejected) {
+    return ok({ flushed: 0, failed: Math.max(failed, 1) });
   }
   return ok({ flushed, failed });
 }

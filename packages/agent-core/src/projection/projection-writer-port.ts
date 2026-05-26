@@ -17,6 +17,8 @@
 
 import { z } from "zod";
 import type { Result } from "../memory/write/result.js";
+import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
+import type { PromotedTaskDraft } from "../task-promotion/promoted-task-draft.js";
 import type {
   ApprovalOrInterruptInput,
   ArtifactMetadataInput,
@@ -95,11 +97,11 @@ export interface ConvexProjectionWriter {
     idempotencyKey: IdempotencyKey,
   ): Promise<Result<void, ProjectionError>>;
   writeTaskOrProject(
-    input: TaskOrProjectInput,
+    input: TaskOrProjectInput | PromotedTaskDraft,
     idempotencyKey: IdempotencyKey,
   ): Promise<Result<void, ProjectionError>>;
   writeArtifactMetadata(
-    input: ArtifactMetadataInput,
+    input: ArtifactMetadataInput | ArtifactDraft,
     idempotencyKey: IdempotencyKey,
   ): Promise<Result<void, ProjectionError>>;
   writeResultRefMetadata(

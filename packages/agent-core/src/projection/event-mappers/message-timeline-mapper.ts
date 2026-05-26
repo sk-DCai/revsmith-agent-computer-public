@@ -71,22 +71,7 @@ export function mapMessageTimelineEvent(
     return parsed.success ? parsed.data : null;
   }
 
-  // message.updated
-  const candidate: MessageTimelineInput = {
-    eventType: "message.updated",
-    orgId: context.orgId,
-    employeeId: context.employeeId,
-    conversationId: context.conversationId,
-    messageId: event.payload.messageId,
-    // Update events don't carry role / kind in the harness payload. The
-    // Convex `messages.update` mutation only patches content/metadata —
-    // role / kind are not editable post-insert — so we default them here
-    // to satisfy the Input shape's discriminated union without persisting
-    // them on the Convex side.
-    role: "assistant",
-    kind: "chat",
-    revision: event.payload.revision,
-  };
-  const parsed = MessageTimelineInputSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : null;
+  // message.updated does not carry role/kind/body. Do not fabricate product
+  // fields at the projection boundary.
+  return null;
 }

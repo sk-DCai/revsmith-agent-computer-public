@@ -69,6 +69,45 @@ describe("createConvexProjectionWriter", () => {
     expect(runMutation).not.toHaveBeenCalled();
   });
 
+  it("routes direct promoted task drafts to internal.tasks.internalCreateForAgent", async () => {
+    const runMutation = vi.fn().mockResolvedValue("task-1");
+    const writer = createConvexProjectionWriter({ runMutation });
+    const key = idempotencyKey();
+    const result = await writer.writeTaskOrProject(
+      {
+        orgId: "org-1",
+        employeeId: "emp-1",
+        conversationId: "conv-1",
+        title: "Follow up",
+        description: "Call the customer",
+        status: "running_active",
+        priority: "normal",
+        sourceAgentRunId: "run-1",
+        sourceWorkflowRunId: "wf-1",
+        triggerType: "user_explicit",
+        promotionReasons: ["user_explicit"],
+      },
+      key,
+    );
+    expect(result.ok).toBe(true);
+    expect(runMutation).toHaveBeenCalledTimes(1);
+    expect(runMutation.mock.calls[0]?.[1]).toMatchObject({
+      orgId: "org-1",
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      workflowRunId: "wf-1",
+      triggerType: "user_explicit",
+      promotionReasons: ["user_explicit"],
+      title: "Follow up",
+      description: "Call the customer",
+      priority: "normal",
+      runtimeRequestId: key,
+      promotionMetadata: {
+        sourceAgentRunId: "run-1",
+      },
+    });
+  });
+
   it("routes artifact draft creates to internal.artifacts.internalCreatePreview", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
     const writer = createConvexProjectionWriter({ runMutation });
@@ -96,7 +135,7 @@ describe("createConvexProjectionWriter", () => {
     });
   });
 
-  it("no-ops streaming/complete artifacts (Convex Id<artifacts> not available)", async () => {
+  it("rejects streaming/complete artifacts when Convex Id<artifacts> is unavailable", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
     const writer = createConvexProjectionWriter({ runMutation });
     for (const status of ["streaming", "complete", "failed"] as const) {
@@ -109,9 +148,53 @@ describe("createConvexProjectionWriter", () => {
         kind: "markdown",
       };
       const result = await writer.writeArtifactMetadata(input, idempotencyKey());
-      expect(result.ok).toBe(true);
+      expect(result.ok).toBe(false);
     }
     expect(runMutation).not.toHaveBeenCalled();
+  });
+
+  it("routes direct artifact drafts to internal.artifacts.internalCreatePreview", async () => {
+    const runMutation = vi.fn().mockResolvedValue("artifact-1");
+    const writer = createConvexProjectionWriter({ runMutation });
+    const result = await writer.writeArtifactMetadata(
+      {
+        orgId: "org-1",
+        employeeId: "emp-1",
+        conversationId: "conv-1",
+        taskId: "task-1",
+        title: "Report",
+        summary: "summary",
+        kind: "markdown",
+        mimeType: "text/markdown",
+        sizeBytes: 42,
+        status: "draft",
+        sourceTool: "write_file",
+        provenance: {
+          agentRunId: "run-1",
+          resultRefId: "ref-1",
+          toolCallId: "tool-1",
+        },
+      },
+      idempotencyKey(),
+    );
+    expect(result.ok).toBe(true);
+    expect(runMutation).toHaveBeenCalledTimes(1);
+    expect(runMutation.mock.calls[0]?.[1]).toMatchObject({
+      orgId: "org-1",
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      taskId: "task-1",
+      title: "Report",
+      identifier: "ref-1",
+      kind: "markdown",
+      mediaType: "text/markdown",
+      size: 42,
+      metadata: {
+        sourceTool: "write_file",
+        resultRefId: "ref-1",
+        toolCallId: "tool-1",
+      },
+    });
   });
 
   it("routes delivery_outbox assistant_message to internal.outbox.internalEnqueue with idempotency requestId", async () => {
@@ -122,6 +205,12 @@ describe("createConvexProjectionWriter", () => {
       conversationId: "conv-1",
       kind: "assistant_message",
       markdown: "hello world",
+      target: {
+        channelBindingId: "binding-1",
+        senderId: "sender-1",
+        format: "markdown",
+        replyToMessageId: "thread-1",
+      },
     };
     const key = idempotencyKey();
     const result = await writer.writeDeliveryOutbox(input, key);
@@ -132,26 +221,48 @@ describe("createConvexProjectionWriter", () => {
       orgId: "org-1",
       conversationId: "conv-1",
       kind: "assistant_message",
-      payload: { markdown: "hello world" },
+      payload: {
+        markdown: "hello world",
+        target: {
+          channelBindingId: "binding-1",
+          senderId: "sender-1",
+          format: "markdown",
+          replyToMessageId: "thread-1",
+        },
+      },
       requestId: key,
     });
   });
 
-  it("no-ops delivery_outbox approval_card (handled by Convex side already)", async () => {
-    const runMutation = vi.fn().mockResolvedValue(null);
+  it("routes delivery_outbox approval_card to internal.outbox.internalEnqueue", async () => {
+    const runMutation = vi.fn().mockResolvedValue({ id: "outbox-1", deduped: false });
     const writer = createConvexProjectionWriter({ runMutation });
     const input: DeliveryOutboxInput = {
       orgId: "org-1",
       conversationId: "conv-1",
       kind: "approval_card",
       approvalId: "appr-1",
+      actionToken: "tok-1",
+      intent: "send_email",
+      riskLevel: "high",
     };
     const result = await writer.writeDeliveryOutbox(input, idempotencyKey());
     expect(result.ok).toBe(true);
-    expect(runMutation).not.toHaveBeenCalled();
+    expect(runMutation).toHaveBeenCalledTimes(1);
+    expect(runMutation.mock.calls[0]?.[1]).toMatchObject({
+      orgId: "org-1",
+      conversationId: "conv-1",
+      kind: "approval_card",
+      payload: {
+        approvalId: "appr-1",
+        actionToken: "tok-1",
+        intent: "send_email",
+        riskLevel: "high",
+      },
+    });
   });
 
-  it("no-ops writeMessageTimeline because harness payload lacks message body", async () => {
+  it("rejects writeMessageTimeline because harness payload lacks message body", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
     const writer = createConvexProjectionWriter({ runMutation });
     const input: MessageTimelineInput = {
@@ -164,11 +275,11 @@ describe("createConvexProjectionWriter", () => {
       kind: "chat",
     };
     const result = await writer.writeMessageTimeline(input, idempotencyKey());
-    expect(result.ok).toBe(true);
+    expect(result.ok).toBe(false);
     expect(runMutation).not.toHaveBeenCalled();
   });
 
-  it("no-ops writeResultRefMetadata (resultRef rows are created at the runtime layer)", async () => {
+  it("rejects writeResultRefMetadata when the event lacks complete metadata", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
     const writer = createConvexProjectionWriter({ runMutation });
     const input: ResultRefMetadataInput = {
@@ -179,7 +290,7 @@ describe("createConvexProjectionWriter", () => {
       storageKind: "local_state",
     };
     const result = await writer.writeResultRefMetadata(input, idempotencyKey());
-    expect(result.ok).toBe(true);
+    expect(result.ok).toBe(false);
     expect(runMutation).not.toHaveBeenCalled();
   });
 
@@ -224,7 +335,7 @@ describe("createConvexProjectionWriter", () => {
     expect(runMutation).not.toHaveBeenCalled();
   });
 
-  it("no-ops writeAuditEvent (no Convex target for run.* lifecycle today)", async () => {
+  it("rejects writeAuditEvent when no Convex target exists", async () => {
     const runMutation = vi.fn();
     const writer = createConvexProjectionWriter({ runMutation });
     const input: AuditEventInput = {
@@ -235,7 +346,7 @@ describe("createConvexProjectionWriter", () => {
       reason: "run started",
     };
     const result = await writer.writeAuditEvent(input, idempotencyKey());
-    expect(result.ok).toBe(true);
+    expect(result.ok).toBe(false);
     expect(runMutation).not.toHaveBeenCalled();
   });
 

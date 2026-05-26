@@ -68,28 +68,11 @@ describe("mapArtifactMetadataEvent", () => {
     });
   });
 
-  it("maps artifact.updated → status=streaming with revision and kind=unknown fallback", () => {
-    expect(mapArtifactMetadataEvent(artifactUpdated, ctx)).toEqual({
-      eventType: "artifact.updated",
-      orgId: "org-1",
-      employeeId: "emp-1",
-      conversationId: "conv-1",
-      artifactId: "art-1",
-      status: "streaming",
-      kind: "unknown",
-      revision: 2,
-    });
+  it("returns null for artifact.updated because kind and Convex id are absent", () => {
+    expect(mapArtifactMetadataEvent(artifactUpdated, ctx)).toBeNull();
   });
 
-  it("maps artifact.completed → status=complete", () => {
-    expect(mapArtifactMetadataEvent(artifactCompleted, ctx)).toEqual({
-      eventType: "artifact.completed",
-      orgId: "org-1",
-      employeeId: "emp-1",
-      conversationId: "conv-1",
-      artifactId: "art-1",
-      status: "complete",
-      kind: "unknown",
-    });
+  it("returns null for artifact.completed because completion data is absent", () => {
+    expect(mapArtifactMetadataEvent(artifactCompleted, ctx)).toBeNull();
   });
 });

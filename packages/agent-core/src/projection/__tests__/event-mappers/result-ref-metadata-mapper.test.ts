@@ -67,17 +67,7 @@ describe("mapResultRefMetadataEvent", () => {
     });
   });
 
-  it("maps result-ref.promoted with from/to kinds and default storage", () => {
-    expect(mapResultRefMetadataEvent(refPromoted, ctx)).toEqual({
-      eventType: "result-ref.promoted",
-      orgId: "org-1",
-      employeeId: "emp-1",
-      conversationId: "conv-1",
-      taskId: "task-1",
-      refId: "ref-1",
-      storageKind: "local_state",
-      fromKind: "shell_stdout",
-      toKind: "generated_file",
-    });
+  it("returns null for result-ref.promoted because storage is absent", () => {
+    expect(mapResultRefMetadataEvent(refPromoted, ctx)).toBeNull();
   });
 });

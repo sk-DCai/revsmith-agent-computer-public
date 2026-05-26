@@ -69,21 +69,8 @@ export function mapResultRefMetadataEvent(
     return parsed.success ? parsed.data : null;
   }
 
-  // result-ref.promoted — no direct Convex target today; surface as audit-
-  // shaped input for downstream Chunk 7 consumers. The flusher will route
-  // this to the result-ref writer which is a no-op for promotion (returns
-  // ok(undefined)) so the queue advances.
-  const candidate: ResultRefMetadataInput = {
-    ...base,
-    eventType: "result-ref.promoted",
-    refId: event.payload.refId,
-    // We can't infer storage from a promotion event payload. Default to
-    // `local_state` — the most common promotion source — so the schema
-    // validates. The writer impl ignores this field for promotion events.
-    storageKind: "local_state",
-    fromKind: event.payload.fromKind,
-    toKind: event.payload.toKind,
-  };
-  const parsed = ResultRefMetadataInputSchema.safeParse(candidate);
-  return parsed.success ? parsed.data : null;
+  // result-ref.promoted has no storage shape. Do not fabricate one at the
+  // projection boundary; artifact promotion consumes the event through its
+  // own direct payload path.
+  return null;
 }

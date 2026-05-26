@@ -15,10 +15,9 @@
 //   - `internalRequestFromWorkflow` REQUIRES `hookToken`. The harness
 //     `ApprovalRequestedPayloadSchema` does NOT carry a hook token; only
 //     `InterruptCreatedPayloadSchema` does. For `approval.requested` events
-//     the mapper has NO hook token available. We fall back to using the
-//     `interruptId` as the hook token — this is a degraded mapping and
-//     may not match the workflow's actual hook handle. Surfaced for
-//     orchestrator review; resolution is either:
+//     the mapper has NO hook token available and must not synthesize one
+//     from the product interrupt id. Surfaced for orchestrator review;
+//     resolution is either:
 //       (a) widen ApprovalRequestedPayloadSchema to include `hookToken`
 //           (a Phase 04 hotfix), or
 //       (b) require enqueuers to also emit an `interrupt.created` event
@@ -84,8 +83,6 @@ export function mapApprovalOrInterruptEvent(
         interruptId: event.payload.interruptId,
         approvalRef: event.payload.approvalRef,
         summary: event.payload.summary,
-        // Degraded fallback: see Risks block above.
-        hookToken: event.payload.interruptId,
       };
       break;
     case "approval.resolved":

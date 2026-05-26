@@ -130,6 +130,7 @@ function buildPolicyInput(
 function buildOutboxPayload(
   event: RouteOutboundMessageEvent,
   context: ProjectionContext,
+  target: DeliveryTarget,
 ): DeliveryOutboxInput {
   // `conversationId` resolution: prefer the inbound context (so replies
   // land on the conversation the user was in), fall back to the event's
@@ -147,6 +148,7 @@ function buildOutboxPayload(
     ...(draft.actionToken !== undefined && { actionToken: draft.actionToken }),
     ...(draft.intent !== undefined && { intent: draft.intent }),
     ...(draft.riskLevel !== undefined && { riskLevel: draft.riskLevel }),
+    target,
   });
 }
 
@@ -207,7 +209,7 @@ export async function routeOutboundMessage(
 
   let payload: DeliveryOutboxInput;
   try {
-    payload = buildOutboxPayload(event, options.context);
+    payload = buildOutboxPayload(event, options.context, target);
   } catch (caught: unknown) {
     return err({
       kind: "validation",

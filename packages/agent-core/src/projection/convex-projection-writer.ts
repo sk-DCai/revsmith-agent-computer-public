@@ -49,7 +49,9 @@
 // produce `not_found` or `validation` and are dropped from retry.
 
 import { api, internal } from "@revsmith/convex";
+import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
 import { err, ok, type Result } from "../memory/write/result.js";
+import type { PromotedTaskDraft } from "../task-promotion/promoted-task-draft.js";
 import type {
   ApprovalOrInterruptInput,
   ArtifactMetadataInput,
@@ -99,6 +101,18 @@ async function safeCall(
   }
 }
 
+function isPromotedTaskDraft(
+  input: TaskOrProjectInput | PromotedTaskDraft,
+): input is PromotedTaskDraft {
+  return "title" in input && "sourceAgentRunId" in input;
+}
+
+function isArtifactDraft(
+  input: ArtifactMetadataInput | ArtifactDraft,
+): input is ArtifactDraft {
+  return "title" in input && "provenance" in input && "sizeBytes" in input;
+}
+
 export function createConvexProjectionWriter(
   options: CreateConvexProjectionWriterOptions,
 ): ConvexProjectionWriter {
@@ -115,19 +129,60 @@ export function createConvexProjectionWriter(
         // no projector path for this event today; return ok so the queue
         // advances. Body-bearing updates flow through
         // internalPersistFromUiMessages from a different code path.
-        return ok(undefined);
+        return err({
+          kind: "validation",
+          message:
+            "message.updated cannot be projected without body-bearing update data",
+        });
       }
       // message.created without body: skip projection. The mapper returned
       // an input only because the timeline anchor is otherwise valid; the
       // Convex side requires non-empty `content` and we have none. The
       // legacy `liveUiProjection.ts` path supplies content separately.
-      return ok(undefined);
+      void idempotencyKey;
+      return err({
+        kind: "validation",
+        message:
+          "message.created cannot be projected without message content or parts",
+      });
     },
 
     async writeTaskOrProject(
-      input: TaskOrProjectInput,
+      input: TaskOrProjectInput | PromotedTaskDraft,
       idempotencyKey: IdempotencyKey,
     ): Promise<Result<void, ProjectionError>> {
+      if (isPromotedTaskDraft(input)) {
+        if (!input.conversationId) {
+          return err({
+            kind: "validation",
+            message: "promoted task draft requires conversationId",
+          });
+        }
+        return safeCall(runMutation, internal.tasks.internalCreateForAgent, {
+          orgId: input.orgId,
+          employeeId: input.employeeId,
+          conversationId: input.conversationId,
+          workflowRunId: input.sourceWorkflowRunId,
+          triggerType: input.triggerType,
+          triggerMetadata: input.metadata,
+          promotionReasons: input.promotionReasons,
+          promotionMetadata: {
+            sourceAgentRunId: input.sourceAgentRunId,
+            ...(input.sourceConversationId !== undefined && {
+              sourceConversationId: input.sourceConversationId,
+            }),
+            ...(input.sourceTodoId !== undefined && {
+              sourceTodoId: input.sourceTodoId,
+            }),
+          },
+          title: input.title,
+          description: input.description,
+          priority: input.priority,
+          parentTaskId: input.parentTaskId,
+          projectId: input.projectId,
+          runtimeRequestId: idempotencyKey,
+        });
+      }
       if (!input.taskId) return ok(undefined);
       return safeCall(runMutation, internal.tasks.internalUpdateProjection, {
         orgId: input.orgId,
@@ -142,9 +197,36 @@ export function createConvexProjectionWriter(
     },
 
     async writeArtifactMetadata(
-      input: ArtifactMetadataInput,
-      _idempotencyKey: IdempotencyKey,
+      input: ArtifactMetadataInput | ArtifactDraft,
+      idempotencyKey: IdempotencyKey,
     ): Promise<Result<void, ProjectionError>> {
+      if (isArtifactDraft(input)) {
+        return safeCall(
+          runMutation,
+          internal.artifacts.internalCreatePreview,
+          {
+            orgId: input.orgId,
+            employeeId: input.employeeId,
+            conversationId: input.conversationId,
+            taskId: input.taskId,
+            sessionId: input.provenance.agentRunId,
+            title: input.title,
+            identifier: input.provenance.resultRefId,
+            kind: input.kind,
+            mediaType: input.mimeType,
+            summary: input.summary,
+            size: input.sizeBytes,
+            metadata: {
+              sourceTool: input.sourceTool,
+              resultRefId: input.provenance.resultRefId,
+              idempotencyKey,
+              ...(input.provenance.toolCallId !== undefined && {
+                toolCallId: input.provenance.toolCallId,
+              }),
+            },
+          },
+        );
+      }
       switch (input.status) {
         case "draft":
           // artifact.created — go through internalCreatePreview. The
@@ -169,14 +251,25 @@ export function createConvexProjectionWriter(
           // identifier (string). We cannot patch without the row id; the
           // safest path is to no-op and let the actual streaming write
           // path (Phase 13) handle updates. Surfaced in Risks.
-          return ok(undefined);
+          return err({
+            kind: "validation",
+            message:
+              "artifact.updated cannot be projected without Convex artifact id",
+          });
         case "complete":
           // Same situation — completing requires the Convex artifact id.
           // No-op; return ok so the queue advances.
-          return ok(undefined);
+          return err({
+            kind: "validation",
+            message:
+              "artifact.completed cannot be projected without Convex artifact id",
+          });
         case "failed":
           // No `failed` mutation today; record via audit later.
-          return ok(undefined);
+          return err({
+            kind: "validation",
+            message: "artifact failed projection has no Convex target",
+          });
       }
     },
 
@@ -189,7 +282,11 @@ export function createConvexProjectionWriter(
         // `kind` field is set at create time. Return ok so the queue
         // advances; downstream Chunk 7 consumes the event for artifact
         // promotion.
-        return ok(undefined);
+        return err({
+          kind: "validation",
+          message:
+            "result-ref.promoted cannot be projected without promotion target metadata",
+        });
       }
       // We cannot synthesize a meaningful `byteLength` / `kind` for
       // resultRefs.internalCreateMetadata from a `result-ref.created`
@@ -200,7 +297,11 @@ export function createConvexProjectionWriter(
       // directly. Returning ok keeps the queue moving.
       void input;
       void api;
-      return ok(undefined);
+      return err({
+        kind: "validation",
+        message:
+          "result-ref.created cannot be projected without complete metadata",
+      });
     },
 
     async writeApprovalOrInterrupt(
@@ -233,13 +334,20 @@ export function createConvexProjectionWriter(
           // harness only carries `interruptId`. Without an interrupt→
           // approval id mapping in agent-core scope, we can't safely call
           // the mutation. No-op; surfaced in Risks.
-          return ok(undefined);
+          return err({
+            kind: "validation",
+            message:
+              "approval.resolved cannot be projected without Convex approval id",
+          });
         }
         case "interrupt.created":
         case "interrupt.resumed":
           // Interrupt-only lifecycle events have no direct Convex target —
           // the workflow runtime owns hook resumption.
-          return ok(undefined);
+          return err({
+            kind: "validation",
+            message: `${input.eventType} has no Convex projection target`,
+          });
       }
     },
 
@@ -249,7 +357,10 @@ export function createConvexProjectionWriter(
     ): Promise<Result<void, ProjectionError>> {
       // No Convex audit target accepts run.* literals today. See Risks in
       // audit-event-mapper.ts. Return ok so the queue advances.
-      return ok(undefined);
+      return err({
+        kind: "validation",
+        message: "audit event projection has no Convex target",
+      });
     },
 
     async writeDeliveryOutbox(
@@ -257,10 +368,19 @@ export function createConvexProjectionWriter(
       idempotencyKey: IdempotencyKey,
     ): Promise<Result<void, ProjectionError>> {
       if (input.kind === "approval_card") {
-        // Approval cards are enqueued by Convex's
-        // `enqueueApprovalCardForApproval` inside `internalRequestFromWorkflow`;
-        // the projector does not duplicate that path.
-        return ok(undefined);
+        return safeCall(runMutation, internal.outbox.internalEnqueue, {
+          orgId: input.orgId,
+          conversationId: input.conversationId,
+          kind: "approval_card",
+          payload: {
+            approvalId: input.approvalId,
+            actionToken: input.actionToken,
+            intent: input.intent,
+            riskLevel: input.riskLevel,
+            ...(input.target !== undefined && { target: input.target }),
+          },
+          requestId: idempotencyKey,
+        });
       }
       if (input.markdown === undefined) {
         // No body to deliver. Mapper should have returned null, but be
@@ -271,7 +391,10 @@ export function createConvexProjectionWriter(
         orgId: input.orgId,
         conversationId: input.conversationId,
         kind: "assistant_message",
-        payload: { markdown: input.markdown },
+        payload: {
+          markdown: input.markdown,
+          ...(input.target !== undefined && { target: input.target }),
+        },
         requestId: idempotencyKey,
       });
     },

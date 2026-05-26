@@ -82,7 +82,7 @@ describe("mapApprovalOrInterruptEvent", () => {
     expect(mapApprovalOrInterruptEvent(unrelated, ctx)).toBeNull();
   });
 
-  it("maps approval.requested with degraded hookToken fallback to interruptId", () => {
+  it("maps approval.requested without fabricating a hookToken", () => {
     expect(mapApprovalOrInterruptEvent(approvalRequested, ctx)).toEqual({
       eventType: "approval.requested",
       orgId: "org-1",
@@ -92,7 +92,6 @@ describe("mapApprovalOrInterruptEvent", () => {
       interruptId: "int-1",
       approvalRef: "shell.write",
       summary: "Write to /etc/passwd",
-      hookToken: "int-1",
     });
   });
 
