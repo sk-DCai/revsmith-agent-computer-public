@@ -4,7 +4,7 @@
 // - Idempotency-key dedup via the UNIQUE index on `idempotency_key`
 // - Handler-err keeps items enqueued; handler-ok deletes only the flushed batch
 // - Crash-mid-handler (close before DELETE) preserves items on reopen
-// - Corrupt rows are skipped on read; bad maxBatch returns validation_error
+// - Corrupt rows fail the batch; bad maxBatch returns validation_error
 
 import fs from "node:fs";
 import os from "node:os";
@@ -302,7 +302,7 @@ describe("createSqliteProjectionQueue - crash safety", () => {
 });
 
 describe("createSqliteProjectionQueue - corrupt rows", () => {
-  it("silently skips rows with non-JSON payload during flush", async () => {
+  it("fails the batch when a selected row has non-JSON payload", async () => {
     const q = createSqliteProjectionQueue({ store });
     await q.enqueue(makeItem("good-1", 1));
 
@@ -332,22 +332,29 @@ describe("createSqliteProjectionQueue - corrupt rows", () => {
       for (const it of items) seen.push(it.itemId);
       return ok(undefined);
     });
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      // Only the two valid rows are flushed.
-      expect(result.value.flushed).toBe(2);
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error).toMatchObject({
+        kind: "programmer_error",
+        message: expect.stringContaining("corrupt projection_queue payload"),
+      });
     }
-    expect(seen).toEqual(["good-1", "good-3"]);
-    // The corrupt row remains on disk (retention/audit owns cleanup).
+    expect(seen).toEqual([]);
+    // Nothing is deleted: callers need a repair/audit path rather than silent
+    // ordered replay drift.
     const remaining = store
       .prepare<[], { item_id: string }>(
-        "SELECT item_id FROM projection_queue",
+        "SELECT item_id FROM projection_queue ORDER BY seq",
       )
       .all();
-    expect(remaining.map((r) => r.item_id)).toEqual(["corrupt"]);
+    expect(remaining.map((r) => r.item_id)).toEqual([
+      "good-1",
+      "corrupt",
+      "good-3",
+    ]);
   });
 
-  it("silently skips rows whose envelope fails ProjectionQueueItemSchema", async () => {
+  it("fails the batch when a row envelope fails ProjectionQueueItemSchema", async () => {
     const q = createSqliteProjectionQueue({ store });
     await q.enqueue(makeItem("good-1", 1));
 
@@ -376,7 +383,13 @@ describe("createSqliteProjectionQueue - corrupt rows", () => {
       for (const it of items) seen.push(it.itemId);
       return ok(undefined);
     });
-    expect(result.isOk()).toBe(true);
-    expect(seen).toEqual(["good-1"]);
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error).toMatchObject({
+        kind: "validation_error",
+        message: expect.stringContaining("corrupt projection_queue row"),
+      });
+    }
+    expect(seen).toEqual([]);
   });
 });

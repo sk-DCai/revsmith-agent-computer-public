@@ -89,15 +89,17 @@ function validationErrorFromIssues(
   };
 }
 
-function parseRow(row: ProjectionQueueRow): ProjectionQueueItem | null {
+function parseRow(row: ProjectionQueueRow): Result<ProjectionQueueItem, HarnessError> {
   let payload: unknown;
   try {
     payload = JSON.parse(row.payload_json);
-  } catch {
-    // Corrupt JSON on disk - skip per the same convention as Chunk 3
-    // (sqlite-event-ledger silently skips corrupt rows). Phase 08 will surface
-    // a counter through observability.
-    return null;
+  } catch (caught) {
+    return err({
+      kind: "programmer_error",
+      message: `corrupt projection_queue payload at ${row.agent_run_id}:${row.seq}:${row.item_id}: ${
+        caught instanceof Error ? caught.message : String(caught)
+      }`,
+    });
   }
   const candidate: ProjectionQueueItem = {
     itemId: row.item_id,
@@ -110,11 +112,18 @@ function parseRow(row: ProjectionQueueRow): ProjectionQueueItem | null {
   };
   const parsed = ProjectionQueueItemSchema.safeParse(candidate);
   if (!parsed.success) {
-    // Same skip-on-corrupt convention. The metadata (itemKind, agentRunId)
-    // may have been hand-edited or written by a buggy future version.
-    return null;
+    const first = parsed.error.issues[0];
+    return err({
+      kind: "validation_error",
+      path: first
+        ? first.path.map((p) => (typeof p === "number" ? p : String(p)))
+        : [],
+      message: `corrupt projection_queue row at ${row.agent_run_id}:${row.seq}:${row.item_id}: ${
+        first ? first.message : "invalid projection item"
+      }`,
+    });
   }
-  return parsed.data;
+  return ok(parsed.data);
 }
 
 const INSERT_SQL =
@@ -246,21 +255,19 @@ export function createSqliteProjectionQueue(
     }
 
     // R9: parse every row before crossing back into the harness. Corrupt rows
-    // are skipped (Phase 08 will add a counter). We track the SAME item_id set
-    // we hand to the handler so the post-ack DELETE only touches what was
-    // actually processed.
+    // fail the whole batch instead of being skipped: projection replay is
+    // ordered per run, and silently jumping over a bad row can process later
+    // state before earlier state.
     const batch: ProjectionQueueItem[] = [];
     const itemIdsToDelete: string[] = [];
     for (const row of rows) {
       const parsed = parseRow(row);
-      if (parsed === null) continue;
-      batch.push(parsed);
+      if (parsed.isErr()) return err(parsed.error);
+      batch.push(parsed.value);
       itemIdsToDelete.push(row.item_id);
     }
 
     if (batch.length === 0) {
-      // All rows were corrupt. We do NOT delete them automatically - retention
-      // (Chunk 7) is responsible for purging dead rows. Report zero progress.
       return ok({ flushed: 0, failed: 0 });
     }
 

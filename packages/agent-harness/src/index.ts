@@ -336,6 +336,7 @@ export {
 // Local State — SQLite implementations (Phase 05)
 export {
   closeSqliteLocalState,
+  createRetentionRunnerForSqliteLocalState,
   createSqliteLocalState,
   type SqliteLocalState,
   type SqliteLocalStateOptions,

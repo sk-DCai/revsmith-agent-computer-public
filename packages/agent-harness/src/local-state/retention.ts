@@ -129,10 +129,10 @@ export interface RetentionRunnerPort {
 export interface CreateRetentionRunnerOptions {
   /**
    * Direct handle to the underlying SqliteStore. Bulk-purge SQL is unavoidable
-   * (the five port interfaces deliberately do not expose `DELETE WHERE`); the
-   * cleanest seam is to accept the store directly rather than reach through
-   * `SqliteLocalState.__store`. The desktop wire-up already holds both
-   * (`createSqliteLocalState({...}).__store`).
+   * because the five user-facing port interfaces deliberately do not expose
+   * `DELETE WHERE`. Public consumers should prefer
+   * `createRetentionRunnerForSqliteLocalState`, which keeps this raw handle
+   * behind the local-state module boundary.
    */
   readonly store: SqliteStore;
   readonly policy?: RetentionPolicy;
@@ -178,7 +178,9 @@ interface RetentionStatements {
   readonly delPreviewByKey: Statement<[string], unknown>;
   readonly selectDistinctReplayRuns: Statement<[], RunIdsRow>;
   readonly delReplayKeepN: Statement<[string, string, number], unknown>;
-  readonly delBodies: Statement<[string], unknown>;
+  readonly selectPurgeableBodies: Statement<[string], { readonly ref_id: string }>;
+  readonly delBodyByRef: Statement<[string], unknown>;
+  readonly markBodyDeleted: Statement<[string, string], unknown>;
 }
 
 function prepareRetentionStatements(store: SqliteStore): RetentionStatements {
@@ -186,7 +188,13 @@ function prepareRetentionStatements(store: SqliteStore): RetentionStatements {
     insertAudit: store.prepare(INSERT_AUDIT_SQL),
     selectChanges: store.prepare<[], ChangesRow>(SELECT_CHANGES_SQL),
     delStream: store.prepare<[string], unknown>(
-      "DELETE FROM agent_run_events WHERE created_at < ?",
+      "DELETE FROM agent_run_events " +
+        "WHERE created_at < ? " +
+        "AND NOT EXISTS (" +
+        "  SELECT 1 FROM projection_queue pq " +
+        "  WHERE pq.agent_run_id = agent_run_events.agent_run_id " +
+        "  AND pq.seq = agent_run_events.seq" +
+        ")",
     ),
     delShell: store.prepare<[string], unknown>(
       "DELETE FROM shell_logs WHERE created_at < ?",
@@ -214,11 +222,15 @@ function prepareRetentionStatements(store: SqliteStore): RetentionStatements {
         "  WHERE agent_run_id = ? ORDER BY seq DESC LIMIT ?" +
         ")",
     ),
-    delBodies: store.prepare<[string], unknown>(
-      "DELETE FROM result_ref_bodies WHERE written_at < ? " +
-        "AND ref_id IN (" +
-        "  SELECT ref_id FROM result_refs WHERE local_body_deleted_at IS NOT NULL" +
-        ")",
+    selectPurgeableBodies: store.prepare<[string], { readonly ref_id: string }>(
+      "SELECT ref_id FROM result_ref_bodies WHERE written_at < ?",
+    ),
+    delBodyByRef: store.prepare<[string], unknown>(
+      "DELETE FROM result_ref_bodies WHERE ref_id = ?",
+    ),
+    markBodyDeleted: store.prepare<[string, string], unknown>(
+      "UPDATE result_refs SET local_body_deleted_at = COALESCE(local_body_deleted_at, ?) " +
+        "WHERE ref_id = ?",
     ),
   };
 }
@@ -396,8 +408,14 @@ export async function applyRetention(
           "result_ref_bodies",
           "explicit purgeResultRefBodies opt-in",
           (_tx) => {
-            ctx.stmts.delBodies.run(bodyCutoff);
-            return changesFrom(ctx.stmts);
+            const refs = ctx.stmts.selectPurgeableBodies.all(bodyCutoff);
+            let purged = 0;
+            for (const ref of refs) {
+              ctx.stmts.delBodyByRef.run(ref.ref_id);
+              purged += changesFrom(ctx.stmts);
+              ctx.stmts.markBodyDeleted.run(ctx.purgedAtIso, ref.ref_id);
+            }
+            return purged;
           },
         ),
       );

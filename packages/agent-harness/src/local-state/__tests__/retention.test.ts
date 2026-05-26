@@ -3,9 +3,8 @@
 // - shell_logs respect their own cutoff
 // - preview_cache: expired rows are purged; LRU sweep fires when over budget
 // - replay_snapshots: keep-top-N per run; the rest are purged
-// - result_ref_bodies: gated behind explicit `purgeResultRefBodies: true`,
-//   and even then only sweeps bodies whose parent ref has
-//   `local_body_deleted_at IS NOT NULL`
+// - result_ref_bodies: gated behind explicit `purgeResultRefBodies: true`;
+//   manual purge deletes old local bodies and stamps metadata
 // - durable metadata in `result_refs` is NEVER deleted (preserved as a sanity
 //   check after running with purgeResultRefBodies=true)
 // - every class run writes an `audit_purge_log` row with the rows-purged count
@@ -175,6 +174,28 @@ function insertResultRefBody(args: {
   });
 }
 
+function insertProjectionQueueItem(args: {
+  itemId: string;
+  agentRunId: string;
+  seq: number;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<[string, string, number, string, string, string], unknown>(
+      "INSERT INTO projection_queue " +
+        "(item_id, item_kind, agent_run_id, seq, idempotency_key, payload_json, enqueued_at) " +
+        "VALUES (?, 'message_timeline', ?, ?, ?, ?, ?)",
+    );
+    ins.run(
+      args.itemId,
+      args.agentRunId,
+      args.seq,
+      `${args.agentRunId}:${args.seq}:message_timeline`,
+      "{}",
+      NOW.toISOString(),
+    );
+  });
+}
+
 function countRows(table: string): number {
   const stmt = store.prepare<[], { c: number }>(
     `SELECT COUNT(*) AS c FROM ${table}`,
@@ -256,6 +277,37 @@ describe("applyRetention - stream_ledger purge", () => {
     expect(entry?.rowsPurged).toBe(1);
     expect(countRows("agent_run_events")).toBe(1);
   });
+
+  it("does not delete event rows that still have pending projection queue items", async () => {
+    insertEvent({
+      agentRunId: "run_pending",
+      seq: 1,
+      eventId: "pending_1",
+      createdAtIso: isoDaysAgo(45),
+    });
+    insertEvent({
+      agentRunId: "run_done",
+      seq: 1,
+      eventId: "done_1",
+      createdAtIso: isoDaysAgo(45),
+    });
+    insertProjectionQueueItem({
+      itemId: "pending-projection",
+      agentRunId: "run_pending",
+      seq: 1,
+    });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const survivors = store
+      .prepare<[], { agent_run_id: string; seq: number }>(
+        "SELECT agent_run_id, seq FROM agent_run_events ORDER BY agent_run_id",
+      )
+      .all();
+    expect(survivors).toEqual([{ agent_run_id: "run_pending", seq: 1 }]);
+    expect(auditByClass(r.value, "stream_ledger")?.rowsPurged).toBe(1);
+  });
 });
 
 describe("applyRetention - audit_purge_log entries", () => {
@@ -321,7 +373,7 @@ describe("applyRetention - result_ref_bodies opt-in gate (DP-05-e)", () => {
     expect(entry?.reason).toMatch(/^skipped:/);
   });
 
-  it("with purgeResultRefBodies=true, deletes ONLY bodies whose parent ref is marked deleted", async () => {
+  it("with purgeResultRefBodies=true, deletes old bodies and stamps metadata", async () => {
     // Ref A: marked deleted, old body -> SHOULD be purged.
     insertResultRef({
       refId: "ref_a",
@@ -333,7 +385,8 @@ describe("applyRetention - result_ref_bodies opt-in gate (DP-05-e)", () => {
       bytes: new Uint8Array([0xa]),
       writtenAtIso: isoDaysAgo(60),
     });
-    // Ref B: live (no local_body_deleted_at), old body -> MUST survive.
+    // Ref B: live (no local_body_deleted_at), old body -> SHOULD be purged
+    // and stamped because this is an explicit manual local-body purge.
     insertResultRef({
       refId: "ref_b",
       agentRunId: "run_a",
@@ -365,11 +418,21 @@ describe("applyRetention - result_ref_bodies opt-in gate (DP-05-e)", () => {
         "SELECT ref_id FROM result_ref_bodies ORDER BY ref_id",
       )
       .all();
-    expect(bodies.map((b) => b.ref_id)).toEqual(["ref_b", "ref_c"]);
-    expect(auditByClass(r.value, "result_ref_bodies")?.rowsPurged).toBe(1);
+    expect(bodies.map((b) => b.ref_id)).toEqual(["ref_c"]);
+    expect(auditByClass(r.value, "result_ref_bodies")?.rowsPurged).toBe(2);
 
     // Durable metadata: ALL three result_refs rows survive regardless.
     expect(countRows("result_refs")).toBe(3);
+    const refs = store
+      .prepare<[], { ref_id: string; local_body_deleted_at: string | null }>(
+        "SELECT ref_id, local_body_deleted_at FROM result_refs ORDER BY ref_id",
+      )
+      .all();
+    expect(refs).toEqual([
+      { ref_id: "ref_a", local_body_deleted_at: isoDaysAgo(60) },
+      { ref_id: "ref_b", local_body_deleted_at: NOW.toISOString() },
+      { ref_id: "ref_c", local_body_deleted_at: isoDaysAgo(60) },
+    ]);
   });
 });
 

@@ -111,17 +111,17 @@ function mapInsertError(value: unknown): HarnessError {
   return toStorageHarnessError(value, { op: "append" });
 }
 
-interface ParsedRowResult {
-  readonly event: AgentRunEvent | null;
-}
-
-function parseRow(row: AgentRunEventRow): ParsedRowResult {
+function parseRow(row: AgentRunEventRow): Result<AgentRunEvent, HarnessError> {
   let payload: unknown;
   try {
     payload = JSON.parse(row.payload_json);
-  } catch {
-    // TODO Phase 08: surface corrupt-row counter through observability.
-    return { event: null };
+  } catch (caught) {
+    return err({
+      kind: "programmer_error",
+      message: `corrupt agent_run_events payload at ${row.agent_run_id}:${row.seq}: ${
+        caught instanceof Error ? caught.message : String(caught)
+      }`,
+    });
   }
   const candidate = {
     eventId: row.event_id,
@@ -137,10 +137,18 @@ function parseRow(row: AgentRunEventRow): ParsedRowResult {
   };
   const parsed = AgentRunEventSchema.safeParse(candidate);
   if (!parsed.success) {
-    // TODO Phase 08: surface corrupt-row counter through observability.
-    return { event: null };
+    const first = parsed.error.issues[0];
+    return err({
+      kind: "validation_error",
+      path: first
+        ? first.path.map((p) => (typeof p === "number" ? p : String(p)))
+        : [],
+      message: `corrupt agent_run_events row at ${row.agent_run_id}:${row.seq}: ${
+        first ? first.message : "invalid event"
+      }`,
+    });
   }
-  return { event: parsed.data };
+  return ok(parsed.data);
 }
 
 const INSERT_SQL =
@@ -228,9 +236,11 @@ export function createSqliteEventLedger(
         const iter = readStmt.iterate(bindings);
         try {
           for (const row of iter) {
-            const { event } = parseRow(row);
-            if (event === null) continue;
-            yield event;
+            const parsed = parseRow(row);
+            if (parsed.isErr()) {
+              throw parsed.error;
+            }
+            yield parsed.value;
           }
         } finally {
           // `IterableIterator.return` is optional per the TS lib; better-sqlite3

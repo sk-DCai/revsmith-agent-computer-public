@@ -266,11 +266,11 @@ describe("createSqliteEventLedger - snapshot semantics", () => {
 });
 
 describe("createSqliteEventLedger - corrupt rows", () => {
-  it("silently skips rows with invalid payload_json", async () => {
+  it("throws when a row has invalid payload_json", async () => {
     const ledger = createSqliteEventLedger({ store });
     await ledger.append(makeMessageCreatedEvent(1));
-    // Inject a row with non-JSON payload via raw SQL. Phase 08 will add a
-    // corrupt-row counter; for now we yield-only-valid (see header TODO).
+    // Inject a row with non-JSON payload via raw SQL. Replay must fail visibly
+    // rather than pretending the timeline is complete.
     store
       .prepare<
         [string, number, string, string, string, string, string],
@@ -282,11 +282,13 @@ describe("createSqliteEventLedger - corrupt rows", () => {
       )
       .run(RUN_A, 2, "evt_corrupt", "message.created", "harness", FIXED_DATE, "not-json");
     await ledger.append(makeMessageCreatedEvent(3));
-    const seen = await collect(ledger.read({ agentRunId: RUN_A }));
-    expect(seen.map((e) => e.seq)).toEqual([1, 3]);
+    await expect(collect(ledger.read({ agentRunId: RUN_A }))).rejects.toMatchObject({
+      kind: "programmer_error",
+      message: expect.stringContaining("corrupt agent_run_events payload"),
+    });
   });
 
-  it("silently skips rows whose envelope fails AgentRunEventSchema", async () => {
+  it("throws when a row envelope fails AgentRunEventSchema", async () => {
     const ledger = createSqliteEventLedger({ store });
     await ledger.append(makeMessageCreatedEvent(1));
     // Insert a structurally valid JSON payload but unknown type.
@@ -308,8 +310,10 @@ describe("createSqliteEventLedger - corrupt rows", () => {
         FIXED_DATE,
         JSON.stringify({}),
       );
-    const seen = await collect(ledger.read({ agentRunId: RUN_A }));
-    expect(seen.map((e) => e.seq)).toEqual([1]);
+    await expect(collect(ledger.read({ agentRunId: RUN_A }))).rejects.toMatchObject({
+      kind: "validation_error",
+      message: expect.stringContaining("corrupt agent_run_events row"),
+    });
   });
 });
 

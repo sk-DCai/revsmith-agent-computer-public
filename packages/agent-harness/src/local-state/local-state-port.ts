@@ -20,6 +20,11 @@ import type { HarnessError } from "../runtime/errors.js";
 import type { AgentRunId } from "../runtime/run-config.js";
 import type { ResultRefStore } from "../vfs/result-ref-types.js";
 import type { BodyEncryptionAdapter } from "./encryption.js";
+import {
+  createRetentionRunner,
+  type RetentionPolicy,
+  type RetentionRunnerPort,
+} from "./retention.js";
 import { LOCAL_STATE_SCHEMA_VERSION, runMigrations } from "./sqlite/migrations/index.js";
 import { createSqliteEventLedger } from "./sqlite/sqlite-event-ledger.js";
 import { createSqlitePreviewCache } from "./sqlite/sqlite-preview-cache.js";
@@ -131,24 +136,16 @@ export type SqliteLocalStateOptions = z.infer<
  * The Phase 04 `LocalStatePort` interface stays byte-stable; callers that want
  * to own the close lifecycle should accept `SqliteLocalState` directly.
  *
- * `__store` is intentionally exposed with a leading underscore as an
- * internal-but-accessible handle used ONLY by retention and migration tooling
- * inside this package (`local-state/retention.ts`). External callers MUST NOT
- * touch it; future package boundaries may move it behind a dedicated maintenance
- * port. The convention is: leading underscore = "open to in-package tooling,
- * closed to product code." Phase 05 has exactly one in-package consumer
- * (`createRetentionRunner`).
+ * The raw SqliteStore is kept in a module-local WeakMap so callers cannot
+ * bypass port semantics through the package public API. Maintenance tasks use
+ * narrow helpers such as `createRetentionRunnerForSqliteLocalState`.
  */
 export interface SqliteLocalState extends LocalStatePort {
   /** Close the underlying SQLite store. Idempotent. */
   close(): void;
-  /**
-   * In-package access to the raw SqliteStore. Retention sweeps need bulk
-   * DELETE statements that the five port interfaces deliberately do not
-   * expose. Treat as private to `packages/agent-harness/src/local-state/`.
-   */
-  readonly __store: SqliteStore;
 }
+
+const sqliteStoresByPort = new WeakMap<SqliteLocalState, SqliteStore>();
 
 /**
  * Build a `SqliteLocalState` wired against a single `SqliteStore`. Applies
@@ -197,7 +194,7 @@ export function createSqliteLocalState(
   const replaySnapshots = createSqliteReplaySnapshots({ store });
   const projectionQueue = createSqliteProjectionQueue({ store });
 
-  return {
+  const port: SqliteLocalState = {
     ledger,
     refStore,
     previewCache,
@@ -208,8 +205,9 @@ export function createSqliteLocalState(
       // no-op there - so we forward unconditionally.
       store.close();
     },
-    __store: store,
   };
+  sqliteStoresByPort.set(port, store);
+  return port;
 }
 
 /**
@@ -219,4 +217,26 @@ export function createSqliteLocalState(
  */
 export function closeSqliteLocalState(port: SqliteLocalState): void {
   port.close();
+}
+
+export interface CreateRetentionRunnerForSqliteLocalStateOptions {
+  readonly policy?: RetentionPolicy;
+  readonly now?: () => Date;
+}
+
+export function createRetentionRunnerForSqliteLocalState(
+  port: SqliteLocalState,
+  options: CreateRetentionRunnerForSqliteLocalStateOptions = {},
+): RetentionRunnerPort {
+  const store = sqliteStoresByPort.get(port);
+  if (store === undefined) {
+    throw new Error(
+      "createRetentionRunnerForSqliteLocalState received an unknown SqliteLocalState",
+    );
+  }
+  return createRetentionRunner({
+    store,
+    ...(options.policy === undefined ? {} : { policy: options.policy }),
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
 }
