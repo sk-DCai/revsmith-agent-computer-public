@@ -17,11 +17,14 @@
   "dependencies": {
     "@workflow/ai": "^4.1.2",
     "ai": "6.0.188",
+    "better-sqlite3": "^12.10.0",
     "neverthrow": "^8",
     "workflow": "^4.2.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "24.12.4",
     "@workflow/vitest": "4.0.5",
     "typescript": "5",
     "vitest": "^4.1.2"

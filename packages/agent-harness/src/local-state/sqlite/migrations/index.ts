@@ -1,0 +1,191 @@
+// Forward-only SQL migration runner for the local-state DB.
+//
+// DP-05-d (LOCKED): never DROP, never ALTER without a new NNNN_<name>.sql file.
+// DP-05-h: tests use os.tmpdir + before/after each.
+// R8 (first-run atomicity): each migration runs inside its own transaction,
+// and the `_schema_migrations` row is written in the SAME transaction. If a
+// migration throws partway, no rows are written and the next open retries
+// cleanly against the original (empty) DB state.
+// R9 (validation at the seam): every row Statement.all/iterate ever yields
+// across this package must be Zod-validated by its caller before crossing the
+// public port boundary - that includes the `_schema_migrations` reads here.
+
+import { type Result, err, ok } from "neverthrow";
+import { z } from "zod";
+import type { HarnessError } from "../../../runtime/errors.js";
+import { toStorageHarnessError } from "../errors.js";
+import type { SqliteStore } from "../sqlite-store.js";
+
+export const LOCAL_STATE_SCHEMA_VERSION = 1;
+
+export interface LocalStateMigration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+}
+
+const INITIAL_SCHEMA_SQL = `
+CREATE TABLE agent_run_events (
+  agent_run_id     TEXT    NOT NULL,
+  seq              INTEGER NOT NULL,
+  event_id         TEXT    NOT NULL,
+  workflow_run_id  TEXT,
+  type             TEXT    NOT NULL,
+  source           TEXT    NOT NULL,
+  created_at       TEXT    NOT NULL,
+  payload_json     TEXT    NOT NULL,
+  PRIMARY KEY (agent_run_id, seq)
+);
+CREATE UNIQUE INDEX idx_agent_run_events_event_id ON agent_run_events(event_id);
+CREATE INDEX idx_agent_run_events_created_at ON agent_run_events(created_at);
+
+CREATE TABLE result_refs (
+  ref_id                TEXT PRIMARY KEY,
+  agent_run_id          TEXT    NOT NULL,
+  storage_kind          TEXT    NOT NULL,
+  storage_json          TEXT    NOT NULL,
+  media_type            TEXT,
+  byte_size             INTEGER,
+  preview_text          TEXT,
+  preview_kind          TEXT    NOT NULL,
+  redaction_status      TEXT    NOT NULL,
+  provenance_json       TEXT    NOT NULL,
+  promotion_state       TEXT    NOT NULL,
+  created_at            TEXT    NOT NULL,
+  local_body_deleted_at TEXT
+);
+CREATE INDEX idx_result_refs_run ON result_refs(agent_run_id);
+
+CREATE TABLE result_ref_bodies (
+  ref_id     TEXT PRIMARY KEY REFERENCES result_refs(ref_id) ON DELETE CASCADE,
+  bytes      BLOB NOT NULL,
+  media_type TEXT,
+  written_at TEXT NOT NULL
+);
+
+CREATE TABLE preview_cache (
+  cache_key   TEXT PRIMARY KEY,
+  bytes       BLOB NOT NULL,
+  media_type  TEXT,
+  expires_at  TEXT,
+  accessed_at TEXT NOT NULL,
+  byte_size   INTEGER NOT NULL
+);
+CREATE INDEX idx_preview_cache_expires_at ON preview_cache(expires_at);
+CREATE INDEX idx_preview_cache_accessed_at ON preview_cache(accessed_at);
+
+CREATE TABLE replay_snapshots (
+  agent_run_id  TEXT    NOT NULL,
+  seq           INTEGER NOT NULL,
+  snapshot_json TEXT    NOT NULL,
+  created_at    TEXT    NOT NULL,
+  PRIMARY KEY (agent_run_id, seq)
+);
+
+CREATE TABLE projection_queue (
+  item_id          TEXT PRIMARY KEY,
+  item_kind        TEXT    NOT NULL,
+  agent_run_id     TEXT    NOT NULL,
+  seq              INTEGER NOT NULL,
+  idempotency_key  TEXT    NOT NULL UNIQUE,
+  payload_json     TEXT    NOT NULL,
+  enqueued_at      TEXT    NOT NULL
+);
+CREATE INDEX idx_projection_queue_order ON projection_queue(agent_run_id, seq, enqueued_at);
+
+CREATE TABLE audit_purge_log (
+  purge_id    TEXT PRIMARY KEY,
+  class_name  TEXT NOT NULL,
+  rows_purged INTEGER NOT NULL,
+  purged_at   TEXT NOT NULL,
+  reason      TEXT
+);
+
+CREATE TABLE shell_logs (
+  log_id       TEXT PRIMARY KEY,
+  agent_run_id TEXT    NOT NULL,
+  seq          INTEGER NOT NULL,
+  created_at   TEXT    NOT NULL,
+  payload_json TEXT    NOT NULL
+);
+CREATE INDEX idx_shell_logs_run ON shell_logs(agent_run_id, seq);
+CREATE INDEX idx_shell_logs_created_at ON shell_logs(created_at);
+`;
+
+/**
+ * Ordered, append-only migration list. To add a migration:
+ *   1. Drop NNNN_<name>.sql in this directory.
+ *   2. Append `{ version: N, name, sql: loadSql(...) }` here.
+ *   3. Bump LOCAL_STATE_SCHEMA_VERSION.
+ * Never reorder, never remove an entry.
+ */
+export const MIGRATIONS: readonly LocalStateMigration[] = [
+  { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
+];
+
+const SchemaMigrationRowSchema = z.object({
+  version: z.number().int().nonnegative(),
+});
+
+function ensureMigrationsTable(store: SqliteStore): void {
+  store.exec(
+    "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+      "  version    INTEGER PRIMARY KEY," +
+      "  applied_at TEXT NOT NULL" +
+      ") WITHOUT ROWID;",
+  );
+}
+
+function readAppliedVersions(store: SqliteStore): Set<number> {
+  const stmt = store.prepare<[], unknown>(
+    "SELECT version FROM _schema_migrations",
+  );
+  const rows = stmt.all();
+  const applied = new Set<number>();
+  for (const row of rows) {
+    // R9: every row crossing back into TS lands gets Zod-validated; we never
+    // `as` cast.
+    const parsed = SchemaMigrationRowSchema.safeParse(row);
+    if (!parsed.success) {
+      throw new Error(
+        `_schema_migrations row failed validation: ${parsed.error.message}`,
+      );
+    }
+    applied.add(parsed.data.version);
+  }
+  return applied;
+}
+
+export interface RunMigrationsResult {
+  readonly applied: number;
+}
+
+/**
+ * Apply every pending migration in ascending version order. Idempotent: a
+ * second call after a clean apply returns `{ applied: 0 }`. Each migration
+ * runs in its own transaction; the `_schema_migrations` row is inserted in
+ * the SAME transaction so partial state is impossible.
+ */
+export function runMigrations(
+  store: SqliteStore,
+): Result<RunMigrationsResult, HarnessError> {
+  try {
+    ensureMigrationsTable(store);
+    const applied = readAppliedVersions(store);
+    let appliedCount = 0;
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      store.transaction((tx) => {
+        tx.exec(migration.sql);
+        const insert = tx.prepare<[number, string], unknown>(
+          "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+        );
+        insert.run(migration.version, new Date().toISOString());
+      });
+      appliedCount += 1;
+    }
+    return ok({ applied: appliedCount });
+  } catch (caught) {
+    return err(toStorageHarnessError(caught, { op: "runMigrations" }));
+  }
+}
