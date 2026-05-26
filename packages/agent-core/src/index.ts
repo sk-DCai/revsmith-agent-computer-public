@@ -423,3 +423,208 @@ export {
   type RouteOutboundMessageEvent,
   type RouteOutboundOutcome,
 } from "./channel-routing/route-outbound-message.js";
+
+// Approvals — risk classification and reuse-key derivation (Phase 09 chunk 1).
+export {
+  ApprovalCategorySchema,
+  GrantableApprovalCategorySchema,
+  GRANTABLE_CATEGORIES,
+  MUTATION_CATEGORIES,
+  isGrantable,
+  type ApprovalCategory,
+  type GrantableApprovalCategory,
+} from "./approvals/category.js";
+export {
+  compareRisk,
+  isHighRisk,
+  RiskLevelSchema,
+  type RiskLevel,
+} from "./approvals/risk-level.js";
+export {
+  ApprovalRefSchema,
+  ClassifyRiskInputSchema,
+  classifyRisk,
+  RiskReasonCodeSchema,
+  type ApprovalRef,
+  type ClassifyRiskInput,
+  type RiskClassification,
+  type RiskReasonCode,
+} from "./approvals/risk-rules.js";
+export {
+  derivedReuseKey,
+  ReuseKeySchema,
+  type DeriveReuseKeyInput,
+  type ReuseKey,
+} from "./approvals/reuse-key.js";
+
+// Approvals — grant + lease ports (Phase 09 chunk 2).
+export {
+  ApprovalIdSchema,
+  FindMatchingGrantRequestSchema,
+  GrantIdSchema,
+  GrantMatchSchema,
+  GrantMatchSpecificitySchema,
+  type ApprovalId,
+  type FindMatchingGrantRequest,
+  type GrantId,
+  type GrantMatch,
+  type GrantMatchSpecificity,
+  type GrantPort,
+} from "./approvals/grant-port.js";
+export {
+  IdempotencyKeySchema as ApprovalIdempotencyKeySchema,
+  LeaseApproveRequestSchema,
+  LeaseBeginRequestSchema,
+  LeaseClaimRequestSchema,
+  LeaseCompleteRequestSchema,
+  LeaseDenyRequestSchema,
+  LeaseHookTokenSchema,
+  LeaseTokenSchema,
+  LeaseVerifyRequestSchema,
+  LocalDecisionSchema,
+  type IdempotencyKey as ApprovalIdempotencyKey,
+  type LeaseApproveRequest,
+  type LeaseApproveResult,
+  type LeaseBeginRequest,
+  type LeaseBeginResult,
+  type LeaseClaimRequest,
+  type LeaseClaimResult,
+  type LeaseCompleteRequest,
+  type LeaseCompleteResult,
+  type LeaseDenyRequest,
+  type LeaseDenyResult,
+  type LeaseHookToken,
+  type LeasePort,
+  type LeaseToken,
+  type LeaseVerifyRequest,
+  type LeaseVerifyResult,
+  type LocalDecision,
+} from "./approvals/lease-port.js";
+export {
+  matchGrant,
+  type MatchGrantInput,
+} from "./approvals/grant-matcher.js";
+export {
+  runGated,
+  type GatedExecutor,
+  type RunGatedArgs,
+  type RunGatedError,
+  type RunGatedOutcome,
+  type RunGatedSuccess,
+} from "./approvals/lease-policy.js";
+export {
+  createInMemoryGrantPort,
+  type InMemoryGrantPort,
+  type InMemoryGrantSeed,
+} from "./approvals/in-memory-grant-port.js";
+export {
+  asIdempotencyKey,
+  createInMemoryLeasePort,
+  type CreateInMemoryLeasePortOptions,
+  type InMemoryLeasePort,
+} from "./approvals/in-memory-lease-port.js";
+
+// Approvals — workflow hook bridge + resume command (Phase 09 chunk 3).
+export {
+  WorkflowHookCreateRequestSchema,
+  WorkflowHookCreateResultSchema,
+  WorkflowHookResumeRequestSchema,
+  WorkflowHookResumeResultSchema,
+  type WorkflowHookCreateRequest,
+  type WorkflowHookCreateResult,
+  type WorkflowHookPort,
+  type WorkflowHookResumeRequest,
+  type WorkflowHookResumeResult,
+} from "./approvals/workflow-hook-port.js";
+export {
+  createWorkflowHookBridge,
+  type CreateWorkflowHookBridgeArgs,
+  type WorkflowHookBridge,
+  type WorkflowHookBridgeError,
+} from "./approvals/workflow-hook-bridge.js";
+export {
+  ApprovalInterruptPayloadSchema,
+  ConnectionRequiredInterruptPayloadSchema,
+  DesktopRequiredCapabilitySchema,
+  DesktopRequiredInterruptPayloadSchema,
+  ExternalEventInterruptPayloadSchema,
+  InterruptResumeDecisionSchema,
+  InterruptResumePayloadSchema,
+  UserInputInterruptPayloadSchema,
+  type ApprovalInterruptPayload,
+  type ConnectionRequiredInterruptPayload,
+  type DesktopRequiredInterruptPayload,
+  type ExternalEventInterruptPayload,
+  type InterruptResumeDecision,
+  type InterruptResumePayload,
+  type UserInputInterruptPayload,
+} from "./approvals/interrupt-payload.js";
+export {
+  resumeApproval,
+  ResumeApprovalActorSchema,
+  type ResumeApprovalActor,
+  type ResumeApprovalArgs,
+  type ResumeApprovalError,
+  type ResumeApprovalOutcome,
+  type ResumeApprovalSuccess,
+} from "./approvals/resume-command.js";
+export {
+  createInMemoryWorkflowHookPort,
+  type CreateInMemoryWorkflowHookPortOptions,
+  type InMemoryWorkflowHookPort,
+} from "./approvals/in-memory-workflow-hook-port.js";
+
+// Approvals — display descriptor (Phase 09 chunk 5).
+export {
+  ApprovalCardDescriptorSchema,
+  ApprovalCopyCategorySchema,
+  ApprovalCopySchema,
+  ApprovalDecisionStatusSchema,
+  DeleteFileSampleSchema,
+  GrantModeSchema,
+  type ApprovalCardDescriptor,
+  type ApprovalCopy as ApprovalDisplayCopy,
+  type ApprovalCopyCategory,
+  type ApprovalDecisionStatus,
+  type DeleteFileSample,
+  type GrantMode,
+} from "./approvals/approval-card-descriptor.js";
+
+// Approvals — engine + display copy (Phase 09 chunk 4).
+export {
+  ApprovalDecisionKindSchema,
+  type ApprovalDecision,
+  type ApprovalDecisionKind,
+  type ApprovalPolicyEvaluateInput,
+  type ApprovalPolicyPort,
+} from "./approvals/approval-policy-port.js";
+export {
+  createApprovalPolicy,
+  type CreateApprovalPolicyArgs,
+} from "./approvals/approval-policy.js";
+export {
+  formatApprovalCopy,
+  substituteHome,
+  type ApprovalCopy,
+  type ApprovalCopyCategory as ApprovalFormatterCategory,
+  type ApprovalCopyInput,
+} from "./approvals/interrupt-formatter.js";
+
+// Approvals — audit (Phase 09 chunk 6).
+export {
+  ApprovalAuditEventSchema,
+  ApprovalAuditEventTypeSchema,
+  type ApprovalAuditEvent,
+  type ApprovalAuditEventType,
+  type ApprovalAuditPort,
+} from "./approvals/audit-port.js";
+export {
+  recordApprovalAudit,
+  shouldAudit,
+  type RecordApprovalAuditArgs,
+  type RecordApprovalAuditOutcome,
+} from "./approvals/audit.js";
+export {
+  createInMemoryApprovalAuditPort,
+  type InMemoryApprovalAuditPort,
+} from "./approvals/in-memory-audit-port.js";
