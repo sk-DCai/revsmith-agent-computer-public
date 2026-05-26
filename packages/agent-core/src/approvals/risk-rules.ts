@@ -32,6 +32,9 @@ export const ApprovalRefSchema = z.enum([
   "composio.call",
   "memory.write",
   "artifact.promote",
+  "artifact.export",
+  "artifact.share",
+  "artifact.edit",
   "task.create",
 ]);
 
@@ -144,7 +147,12 @@ export function classifyRisk(input: ClassifyRiskInput): RiskClassification {
     });
   }
 
-  if (approvalRef === "artifact.promote") {
+  if (
+    approvalRef === "artifact.promote" ||
+    approvalRef === "artifact.export" ||
+    approvalRef === "artifact.share" ||
+    approvalRef === "artifact.edit"
+  ) {
     return finalize({
       category: "artifact_promote",
       riskLevel: "medium",

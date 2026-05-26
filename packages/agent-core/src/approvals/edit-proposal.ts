@@ -67,7 +67,18 @@ const InterruptPayloadShapeSchema = z
     toolCallId: ToolCallIdSchema,
     rawArgs: z
       .object({
-        path: PathSchema,
+        path: PathSchema.optional(),
+        files: z
+          .array(
+            z
+              .object({
+                path: PathSchema,
+                action: z.string().min(1).max(64).optional(),
+                fromPath: PathSchema.optional(),
+              })
+              .passthrough(),
+          )
+          .optional(),
         // For write/edit/apply_patch the harness redactor replaces big
         // bodies with `{bytes: number}` summary or echoes the new
         // content under `content`. We accept either shape.
@@ -111,6 +122,12 @@ export interface BuildEditProposalInput {
    * helper falls back to `interruptPayload.rawArgs.content` if present.
    */
   readonly afterContent?: string;
+  /**
+   * Required when a multi-file `apply_patch` approval is rendered one
+   * file at a time. If omitted, the helper uses `rawArgs.path` or the
+   * single entry in `rawArgs.files`.
+   */
+  readonly path?: string;
   readonly language?: string;
 }
 
@@ -139,6 +156,11 @@ export function buildEditProposalDescriptor(
   }
 
   const before = input.previewBytes;
+  const path = resolveProposalPath(parsed.data.rawArgs, input.path);
+  if (!path.ok) {
+    return path;
+  }
+
   let after: string;
   let afterSource: "delete" | "afterContent" | "rawArgs.content";
   if (input.mode === "delete") {
@@ -179,7 +201,7 @@ export function buildEditProposalDescriptor(
   }
 
   const descriptor: EditProposalDescriptor = {
-    path: parsed.data.rawArgs.path,
+    path: path.value,
     mode: input.mode,
     before,
     after,
@@ -187,4 +209,37 @@ export function buildEditProposalDescriptor(
     toolCallId: parsed.data.toolCallId,
   };
   return ok(descriptor);
+}
+
+function resolveProposalPath(
+  rawArgs: z.infer<typeof InterruptPayloadShapeSchema>["rawArgs"],
+  requestedPath: string | undefined,
+): Result<string, EditProposalError> {
+  if (requestedPath !== undefined) {
+    const parsed = PathSchema.safeParse(requestedPath);
+    if (parsed.success) {
+      return ok(parsed.data);
+    }
+    return err({
+      kind: "invalid_payload",
+      message: `invalid edit-proposal requested path: ${parsed.error.issues[0]?.message ?? "invalid path"}`,
+    });
+  }
+  if (rawArgs.path !== undefined) {
+    return ok(rawArgs.path);
+  }
+  if (rawArgs.files?.length === 1) {
+    return ok(rawArgs.files[0]?.path ?? "");
+  }
+  if (rawArgs.files && rawArgs.files.length > 1) {
+    return err({
+      kind: "invalid_payload",
+      message:
+        "multi-file apply_patch payload requires BuildEditProposalInput.path",
+    });
+  }
+  return err({
+    kind: "invalid_payload",
+    message: "invalid edit-proposal interrupt payload at rawArgs.path",
+  });
 }

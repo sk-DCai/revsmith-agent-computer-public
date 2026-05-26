@@ -200,6 +200,20 @@ describe("classifyRisk", () => {
     expect(out.audit).toBe(true);
   });
 
+  it.each(["artifact.export", "artifact.share", "artifact.edit"] as const)(
+    "%s → artifact_promote engine-only",
+    (approvalRef) => {
+      const out = classifyRisk({
+        toolName: approvalRef.replace(".", "_"),
+        actionType: approvalRef,
+        approvalRef,
+        validatedArgs: { artifactId: "a1" },
+      });
+      expect(out.category).toBe("artifact_promote");
+      expect(out.audit).toBe(true);
+    },
+  );
+
   it("task.create → task_create engine-only with low risk", () => {
     const out = classifyRisk({
       toolName: "create_task",

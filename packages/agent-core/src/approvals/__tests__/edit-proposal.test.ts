@@ -34,7 +34,10 @@ describe("buildEditProposalDescriptor", () => {
       interruptPayload: {
         toolName: "apply_patch",
         toolCallId: "tc-8",
-        rawArgs: { path: "/workspace/code.ts", bytes: 256 },
+        rawArgs: {
+          files: [{ path: "/workspace/code.ts", action: "modify" }],
+          bytes: 256,
+        },
       },
       previewBytes: "before",
       afterContent: "after",
@@ -44,6 +47,50 @@ describe("buildEditProposalDescriptor", () => {
     expect(result.value.mode).toBe("apply_patch");
     expect(result.value.before).toBe("before");
     expect(result.value.after).toBe("after");
+  });
+
+  it("handles real multi-file apply_patch payloads when caller selects a path", () => {
+    const result = buildEditProposalDescriptor({
+      mode: "apply_patch",
+      interruptPayload: {
+        toolName: "apply_patch",
+        toolCallId: "tc-8b",
+        rawArgs: {
+          files: [
+            { path: "/workspace/a.ts", action: "modify" },
+            { path: "/workspace/b.ts", action: "create" },
+          ],
+        },
+      },
+      path: "/workspace/b.ts",
+      previewBytes: "",
+      afterContent: "new file",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.path).toBe("/workspace/b.ts");
+    expect(result.value.after).toBe("new file");
+  });
+
+  it("rejects multi-file apply_patch payloads without a selected path", () => {
+    const result = buildEditProposalDescriptor({
+      mode: "apply_patch",
+      interruptPayload: {
+        toolName: "apply_patch",
+        toolCallId: "tc-8c",
+        rawArgs: {
+          files: [
+            { path: "/workspace/a.ts", action: "modify" },
+            { path: "/workspace/b.ts", action: "create" },
+          ],
+        },
+      },
+      previewBytes: "before",
+      afterContent: "after",
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.kind).toBe("invalid_payload");
   });
 
   it("handles delete mode by setting after to empty string", () => {
