@@ -29,10 +29,30 @@ export const ToolErrorCodeSchema = z.enum([
   "external",
   "internal",
   "interrupt_required",
+  "connection_required",
   "not_implemented",
 ]);
 
 export type ToolErrorCode = z.infer<typeof ToolErrorCodeSchema>;
+
+/**
+ * Composio connection-required discriminator. Phase 12 / Chunk 5 adds
+ * this typed extension so the wrapped Composio adapter and the
+ * multi-execute decomposer can surface `connection_required` decisions
+ * without overloading the existing `interrupt_required` code with a
+ * JSON-prefixed `cause` string. The field is optional and additive —
+ * adapters that don't emit `code: "connection_required"` MUST NOT set
+ * it; consumers MUST treat `undefined` as "no connection metadata".
+ */
+export const ToolErrorConnectionSchema = z
+  .object({
+    appSlug: z.string().min(1).max(64),
+    requiredScopes: z.array(z.string().min(1).max(128)).max(64),
+    existingConnectionId: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export type ToolErrorConnection = z.infer<typeof ToolErrorConnectionSchema>;
 
 export const ToolErrorSchema = z.object({
   kind: z.literal("tool_error"),
@@ -40,6 +60,18 @@ export const ToolErrorSchema = z.object({
   toolName: z.string().min(1),
   message: z.string(),
   cause: z.string().optional(),
+  // Optional retryability hint. When set, the runtime/orchestrator MAY
+  // retry this tool call without further model interaction. Phase 12
+  // (Composio wrapped-call, R6) sets `retryable: true` on rate-limit
+  // (HTTP 429) and 5xx vendor failures; auth failures (401/403) and
+  // most other vendor errors set `retryable: false`. Adapters that
+  // don't carry classification can omit the field; consumers MUST
+  // treat `undefined` as the conservative `false`.
+  retryable: z.boolean().optional(),
+  // Optional `connection_required` discriminator. Set ONLY when
+  // `code === "connection_required"`; carries the appSlug and required
+  // scopes the UI needs to render a "connect" or "reconnect" affordance.
+  connection: ToolErrorConnectionSchema.optional(),
 });
 
 export type ToolError = z.infer<typeof ToolErrorSchema>;

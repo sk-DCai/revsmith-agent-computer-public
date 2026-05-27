@@ -260,6 +260,8 @@ export {
   type ToolError,
   type ToolErrorCode,
   ToolErrorCodeSchema,
+  type ToolErrorConnection,
+  ToolErrorConnectionSchema,
   ToolErrorSchema,
   type ToolResultEnvelope,
   ToolResultEnvelopeSchema,
