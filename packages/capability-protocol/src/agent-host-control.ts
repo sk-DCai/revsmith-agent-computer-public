@@ -22,7 +22,9 @@ const ipcErrorSchema = z.object({
 // agentHost.updateGrants ----------------------------------------------------
 
 export const agentHostUpdateGrantsRequestSchema = z.object({
-  grants: z.array(workspaceGrantSchema),
+  // PR-28 review MED-2 (sec): cap grants array; the matching cap on
+  // startRun was missed during Chunk 1.
+  grants: z.array(workspaceGrantSchema).max(64),
 });
 
 export type AgentHostUpdateGrantsRequest = z.infer<

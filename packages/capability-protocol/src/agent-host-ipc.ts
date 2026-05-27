@@ -119,7 +119,9 @@ export const agentHostStartRunRequestSchema = z.object({
   workflowRunId: z.string().min(1).optional(),
   employeeId: z.string().min(1),
   modelRoute: z.string().min(1),
-  grants: z.array(workspaceGrantSchema),
+  // PR-28 review MED-2 (sec): cap grants array — other array fields on this
+  // schema have explicit `.max(...)`, this one was missed.
+  grants: z.array(workspaceGrantSchema).max(64),
   skills: z.array(z.string().min(1)).max(100),
   memoryRefs: z.array(z.string().min(1)).max(100),
 });
@@ -347,11 +349,15 @@ export function parseAgentHostWriteVfsResponse(
 
 export const agentHostCreateResultRefRequestSchema = z.object({
   agentRunId: z.string().min(1),
-  kind: z.string().min(1).max(64),
+  // PR-28 review MED-10 (sec): enumerate `kind` to short verb-first
+  // snake_case so a renderer cannot stamp arbitrary kind strings (e.g.,
+  // dispatching alternate code paths in downstream consumers that switch
+  // on the field). Pattern mirrors `toolNameSchema`.
+  kind: z.string().regex(/^[a-z][a-z0-9_]{1,62}$/),
   mediaType: z.string().max(256).optional(),
   bytes: z.string().max(MAX_VFS_READ_BYTES),
   encoding: z.union([z.literal("text"), z.literal("base64")]),
-  previewText: z.string().max(4096).optional(),
+  previewText: z.string().max(2048).optional(),
 });
 
 export type AgentHostCreateResultRefRequest = z.infer<
