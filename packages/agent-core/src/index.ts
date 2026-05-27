@@ -664,3 +664,20 @@ export {
   createInMemoryApprovalAuditPort,
   type InMemoryApprovalAuditPort,
 } from "./approvals/in-memory-audit-port.js";
+
+// Approvals — connection lookup port (Phase 12 / Chunk 5, DP-12-g).
+export {
+  ConnectionLookupErrorSchema,
+  ConnectionLookupQuerySchema,
+  ConnectionLookupResultSchema,
+  ConnectionStatusSchema,
+  type ConnectionLookupError,
+  type ConnectionLookupPort,
+  type ConnectionLookupQuery,
+  type ConnectionLookupResult,
+  type ConnectionStatus,
+} from "./approvals/connection-lookup-port.js";
+export {
+  createInMemoryConnectionLookupPort,
+  type InMemoryConnectionLookupPort,
+} from "./approvals/in-memory-connection-lookup.js";
