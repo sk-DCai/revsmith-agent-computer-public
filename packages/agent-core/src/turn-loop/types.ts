@@ -1,0 +1,363 @@
+// Pre-Phase 16 Work Item 1 — shared turn-loop types and ports.
+//
+// `runAgentTurn` orchestrates a single product agent turn (user prompt or
+// scheduled/webhook trigger) using a set of runtime-neutral ports. Concrete
+// implementations live elsewhere:
+//
+//   - cloud:   apps/agent-worker wraps DurableAgent + Workflow writable +
+//              Convex projection writer + Workflow abort signal.
+//   - desktop: apps/desktop/electron/agent-host wraps DurableAgent +
+//              agent-host ledger writable + local SQLite projection queue +
+//              host cancellation signal.
+//
+// The turn loop only sees these interfaces. It must not import `workflow`,
+// `@workflow/ai`, Convex generated internals, Electron, Next.js, app paths,
+// or any other runtime-specific package.
+//
+// Naming follows AGENTS.md: PascalCase types, kebab-case files, no default
+// exports. Zod schemas wrap the boundary inputs the loop accepts from a
+// runtime wrapper so callers cannot smuggle in extra fields.
+
+import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from "ai";
+import { z } from "zod";
+import type { Result } from "../memory/write/result.js";
+import type { ConvexProjectionWriter } from "../projection/projection-writer-port.js";
+import type { ArtifactPromotionPolicy } from "../artifact-promotion/artifact-promotion-policy.js";
+import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
+import type {
+  MemoryItem,
+  MemoryItemDraft,
+  MemorySearchParams,
+} from "../memory/memory-store-port.js";
+import type { MemoryScope } from "../memory/scope.js";
+import type { RuntimeIdentityContext } from "../employees/identity-context.js";
+import type { AssembledPart, InboundAttachment } from "./attachment-parts.js";
+
+// ---------------------------------------------------------------------------
+// Public input contract
+// ---------------------------------------------------------------------------
+
+/**
+ * Inputs the runtime wrapper hands to `runAgentTurn`. This is the IPC/RPC
+ * shape that crosses the runtime → turn-loop boundary, so it is Zod-parsed
+ * inside the loop (see `RunAgentTurnInputSchema`).
+ */
+export const RunAgentTurnInputSchema = z
+  .object({
+    /** Stable org id (Convex Id at the Convex boundary; opaque here). */
+    orgId: z.string().min(1),
+    /** Employee id the turn runs as. */
+    employeeId: z.string().min(1),
+    /** Optional user id triggering the turn; defaults to employeeId downstream. */
+    userId: z.string().min(1).optional(),
+    /** Conversation/thread id the turn belongs to. */
+    conversationId: z.string().min(1),
+    /** Already-persisted inbound message id; the loop does NOT re-persist it. */
+    inputMessageId: z.string().min(1),
+    /** Prompt text from the inbound message. */
+    prompt: z.string(),
+    /** Whether the inbound message carried attachment descriptors. */
+    hasAttachments: z.boolean(),
+    /** AI Gateway model id picked by the dashboard/channel policy. */
+    modelId: z.string().min(1).optional(),
+    /** Product task row for promoted/external-trigger tasks. */
+    taskId: z.string().min(1).optional(),
+    /** Active workspace grant for local-file tool dispatch (desktop). */
+    localFileWorkspaceGrantId: z.string().min(1).optional(),
+    /** Desktop capability node used for local-file tool dispatch. */
+    localFileNodeId: z.string().min(1).optional(),
+    /** Trigger kind ("user", "cron", "webhook", "task", ...). */
+    triggerType: z.string().min(1).optional(),
+    /** Opaque trigger metadata. Validated by the producer. */
+    triggerMetadata: z.unknown().optional(),
+    /** Stable agent run id. Used for projection-queue idempotency. */
+    agentRunId: z.string().min(1),
+  })
+  .strict();
+
+export type RunAgentTurnInput = z.infer<typeof RunAgentTurnInputSchema>;
+
+// ---------------------------------------------------------------------------
+// Output / result types
+// ---------------------------------------------------------------------------
+
+export interface RunAgentTurnSuccess {
+  readonly cancelled: false;
+  /** Whether the runtime persisted any assistant UI messages. */
+  readonly persistedAssistantMessageIds: readonly string[];
+  /** Number of LLM steps the agent ran. */
+  readonly stepCount: number;
+}
+
+export interface RunAgentTurnCancelled {
+  readonly cancelled: true;
+  readonly reason: string | null;
+}
+
+export type RunAgentTurnResult = RunAgentTurnSuccess | RunAgentTurnCancelled;
+
+/** Errors `runAgentTurn` returns rather than throws. */
+export type RunAgentTurnErrorKind =
+  | "validation"
+  | "history_unavailable"
+  | "tool_registry_failed"
+  | "model_stream_failed"
+  | "projection_failed"
+  | "memory_failed";
+
+export interface RunAgentTurnError {
+  readonly kind: RunAgentTurnErrorKind;
+  readonly message: string;
+  readonly cause?: unknown;
+}
+
+// ---------------------------------------------------------------------------
+// 13 runtime ports
+// ---------------------------------------------------------------------------
+
+/** History provider — loads thread history (assistant + user messages). */
+export interface HistoryProvider {
+  /**
+   * Returns the runtime-canonical model-message history for this turn,
+   * already trimmed/compacted by the runtime if it wants to. The turn loop
+   * applies its own per-step pruning on top via `prepare-task-step`.
+   */
+  loadHistory(input: {
+    readonly orgId: string;
+    readonly conversationId: string;
+    readonly employeeId: string;
+  }): Promise<readonly ModelMessage[]>;
+
+  /**
+   * Resolves attachment descriptors (signed URLs, mime, filename) for the
+   * just-persisted inbound message. Returns an empty array when the message
+   * has no attachments. Implementations decide where the signed URL lives
+   * (Convex storage for cloud; SQLite-backed signing for desktop).
+   */
+  loadInboundAttachments(input: {
+    readonly orgId: string;
+    readonly messageId: string;
+  }): Promise<readonly InboundAttachment[]>;
+}
+
+/** Tool registry — produces a `ToolSet` to bind to the model session. */
+export interface ToolRegistry {
+  buildTools(input: {
+    readonly orgId: string;
+    readonly employeeId: string;
+    readonly conversationId: string;
+    readonly taskId?: string;
+    readonly localFileNodeId?: string;
+    readonly localFileWorkspaceGrantId?: string;
+  }): Promise<ToolSet>;
+}
+
+/**
+ * Projection writer — typed Convex-projection sink. Implementations exist in
+ * `packages/convex` (cloud) and `packages/agent-harness` (desktop queue).
+ *
+ * Re-exported as a port so the turn loop can hand events through without
+ * knowing whether the underlying writer talks to Convex over HTTP or queues
+ * locally for later flush.
+ */
+export type ProjectionWriter = ConvexProjectionWriter;
+
+/**
+ * Stream writer — owns the writable target *and* executes the model stream.
+ *
+ * Rationale: the AI SDK's `DurableAgent.stream({ writable })` couples the
+ * write target to the streaming call. Keeping both behind one port means the
+ * turn loop only needs a single seam to swap Workflow runtime
+ * (`getWritable<UIMessageChunk>()` + Workflow durable agent) for the desktop
+ * agent-host ledger writable + local DurableAgent driver.
+ *
+ * The wrapper supplies `runAgentStream`, which takes the inputs the loop has
+ * assembled (instructions, messages, tools, activeTools selector, callbacks)
+ * and returns the AI SDK accumulated result.
+ */
+export interface StreamWriter {
+  /** Underlying writable the runtime wrapper exposes. */
+  getWritable(): WritableStream<UIMessageChunk>;
+  runAgentStream(input: AgentStreamInput): Promise<AgentStreamResult>;
+}
+
+/** Inputs the turn loop hands to the stream-writer port. */
+export interface AgentStreamInput {
+  readonly modelId: string;
+  readonly instructions: string;
+  readonly messages: readonly ModelMessage[];
+  readonly tools: ToolSet;
+  readonly maxOutputTokens: number;
+  readonly maxSteps: number;
+  readonly experimentalContext: RuntimeIdentityContext;
+  readonly prepareStep?: PrepareStepCallback;
+  readonly onStepFinish?: OnStepFinishCallback;
+}
+
+/** Subset of the AI SDK `prepareStep` callback the loop needs. */
+export type PrepareStepCallback = (info: {
+  readonly stepNumber: number;
+  readonly messages: readonly ModelMessage[];
+  readonly steps: readonly unknown[];
+}) => Promise<{
+  readonly activeTools?: readonly string[];
+  readonly messages?: readonly ModelMessage[];
+}>;
+
+/** Subset of the AI SDK `onStepFinish` callback the loop needs. */
+export type OnStepFinishCallback = (step: {
+  readonly text?: unknown;
+  readonly toolCalls?: readonly unknown[];
+  readonly toolResults?: readonly unknown[];
+}) => Promise<void>;
+
+/** Accumulated stream result. */
+export interface AgentStreamResult {
+  readonly uiMessages: readonly UIMessage[];
+  readonly steps: readonly unknown[];
+  readonly finishReason: string | null;
+}
+
+/** Runtime metadata port — exposes the runtime-stable ids. */
+export interface RuntimeMetadata {
+  /**
+   * Stable run id for this turn. For Workflow runs this is the workflowRunId;
+   * for desktop runs this is the agent-host run id.
+   */
+  getRunId(): string;
+}
+
+/** Cancellation port — the loop polls this between steps and after I/O. */
+export interface Cancellation {
+  /** Returns true when the runtime has been asked to cancel the turn. */
+  isCancelled(): Promise<boolean>;
+  /** Optional human/system-readable reason for the cancellation. */
+  getReason(): Promise<string | null>;
+}
+
+/** Memory read port — retrieves digest/recall snippets for prompt assembly. */
+export interface MemoryReadPort {
+  /**
+   * Lightweight RAG-style recall used to seed the system prompt's
+   * `Memory/RAG snippets` block. Returning an empty array is fine.
+   */
+  recallDigest(input: {
+    readonly scope: MemoryScope;
+    readonly query: string;
+    readonly limit: number;
+  }): Promise<readonly { readonly text: string; readonly score?: number }[]>;
+
+  /** Structured memory lookup used by tool runtimes (passthrough). */
+  search(params: MemorySearchParams): Promise<readonly MemoryItem[]>;
+}
+
+/** Memory write port — durable memory upserts emitted during the turn. */
+export interface MemoryWritePort {
+  /**
+   * Stage a memory write. Implementations may queue (desktop) or write
+   * through (cloud). The turn loop fires these after model stream finish.
+   */
+  upsert(input: {
+    readonly scope: MemoryScope;
+    readonly draft: MemoryItemDraft;
+  }): Promise<Result<void, { kind: "memory_failed"; message: string }>>;
+}
+
+/** Skill context provider — resolves Available Skills section text. */
+export interface SkillContextProvider {
+  /**
+   * Returns the rendered "Available Skills" prompt section or null when the
+   * employee has no installed skills (or the cloud-skill index is offline).
+   */
+  loadAvailableSkillsContext(input: {
+    readonly orgId: string;
+    readonly employeeId: string;
+    readonly conversationId: string;
+    readonly taskId?: string;
+  }): Promise<string | null>;
+}
+
+/** Employee provider — resolves employee runtime config for the turn. */
+export interface EmployeeProvider {
+  loadEmployeeRuntimeConfig(input: {
+    readonly orgId: string;
+    readonly employeeId: string;
+  }): Promise<EmployeeRuntimeSnapshot>;
+}
+
+/**
+ * Subset of EmployeeRuntimeConfig the turn loop needs. Kept minimal so the
+ * cloud and desktop providers do not have to assemble the full config when
+ * they only need a few fields.
+ */
+export interface EmployeeRuntimeSnapshot {
+  readonly orgId: string;
+  readonly employeeId: string;
+  readonly displayName?: string;
+  readonly defaultModelId?: string;
+}
+
+/** Design system provider — resolves an employee design system snapshot. */
+export interface DesignSystemProvider {
+  loadDesignSystem(input: {
+    readonly orgId: string;
+    readonly employeeId: string;
+    readonly conversationId: string;
+    readonly taskId?: string;
+  }): Promise<string | null>;
+}
+
+/** Billing meter — records model/tool usage for the turn. */
+export interface BillingMeter {
+  recordModelUsage(input: {
+    readonly orgId: string;
+    readonly employeeId: string;
+    readonly runId: string;
+    readonly modelId: string;
+    readonly inputTokens?: number;
+    readonly outputTokens?: number;
+  }): Promise<void>;
+}
+
+/** Artifact promotion port — handles promotion candidates emitted mid-turn. */
+export interface ArtifactPromotionPort {
+  readonly policy: ArtifactPromotionPolicy;
+  promote(input: {
+    readonly draft: ArtifactDraft;
+    readonly orgId: string;
+    readonly employeeId: string;
+    readonly conversationId: string;
+    readonly agentRunId: string;
+  }): Promise<Result<void, { kind: "projection_failed"; message: string }>>;
+}
+
+// ---------------------------------------------------------------------------
+// Aggregate ports bundle
+// ---------------------------------------------------------------------------
+
+/**
+ * The 13 runtime ports the turn loop requires. Runtime wrappers in
+ * `apps/agent-worker` and `apps/desktop/electron/agent-host` construct one
+ * of these and pass it to `runAgentTurn`.
+ */
+export interface RunAgentTurnPorts {
+  readonly history: HistoryProvider;
+  readonly toolRegistry: ToolRegistry;
+  readonly projectionWriter: ProjectionWriter;
+  readonly streamWriter: StreamWriter;
+  readonly runtimeMetadata: RuntimeMetadata;
+  readonly cancellation: Cancellation;
+  readonly memoryRead: MemoryReadPort;
+  readonly memoryWrite: MemoryWritePort;
+  readonly skillContext: SkillContextProvider;
+  readonly employee: EmployeeProvider;
+  readonly designSystem: DesignSystemProvider;
+  readonly billing: BillingMeter;
+  readonly artifactPromotion: ArtifactPromotionPort;
+}
+
+// ---------------------------------------------------------------------------
+// Re-exports of helper types so callers can name the assembled parts.
+// ---------------------------------------------------------------------------
+
+export type { AssembledPart, InboundAttachment };
