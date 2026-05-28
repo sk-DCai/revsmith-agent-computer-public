@@ -50,7 +50,7 @@
 
 import { api, internal } from "@revsmith/convex";
 import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import type { PromotedTaskDraft } from "../task-promotion/promoted-task-draft.js";
 import type {
   ApprovalOrInterruptInput,

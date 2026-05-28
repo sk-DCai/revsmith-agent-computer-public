@@ -6,12 +6,22 @@
 //   3. Loads thread history via HistoryProvider.
 //   4. Loads inbound attachments and assembles AI SDK UserContent parts.
 //   5. Loads memory recall, design system, and skill context via ports.
-//   6. Builds the system prompt (instructions).
+//   6. Builds the system prompt (instructions) via the runtime's
+//      PromptBuilder when supplied, otherwise the loop's compact default.
 //   7. Builds tools via ToolRegistry.
 //   8. Selects activeTools per step via `prepare-task-step` helpers.
 //   9. Invokes the runtime's StreamWriter.runAgentStream(...) — the loop
 //      does not import `@workflow/ai` or `workflow` directly.
-//  10. Persists assistant UI messages via the runtime wrapper's projection.
+//  10. Best-effort post-stream port wiring (Work Item 2 / H1):
+//      - records model usage via BillingMeter,
+//      - scans assistant UI messages for artifact-block candidates and
+//        runs them through the ArtifactPromotionPort,
+//      - emits a `message_timeline` projection write per assistant UI
+//        message via the ProjectionWriter,
+//      - upserts a minimal memory candidate via MemoryWritePort when the
+//        prompt contains a confirmation marker.
+//      RuntimeMetadata.getRunId() supplies the idempotency tuple for
+//      projection and billing writes.
 //  11. Returns the accumulated result.
 //
 // No imports from `workflow`, `@workflow/ai`, `electron`, `next`,
@@ -19,11 +29,14 @@
 // vendor APIs only through the typed `ai` package types and the supplied
 // ports.
 
-import type { ModelMessage } from "ai";
+import type { ModelMessage, UserContent, UIMessage } from "ai";
 import { z } from "zod";
 import { buildRuntimeIdentityContext } from "../employees/identity-context.js";
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import { assembleUserContent } from "./attachment-parts.js";
+import { buildIdempotencyKey } from "../projection/projection-writer-port.js";
+import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
+import type { MemoryItemDraft } from "../memory/memory-store-port.js";
 import {
   loadedToolNamesFromSteps,
   prepareStepMessages,
@@ -31,6 +44,9 @@ import {
 } from "./prepare-task-step.js";
 import {
   RunAgentTurnInputSchema,
+  type Logger,
+  type PromptBuilder,
+  type PromptBuilderInput,
   type RunAgentTurnError,
   type RunAgentTurnInput,
   type RunAgentTurnPorts,
@@ -86,6 +102,9 @@ export async function runAgentTurn(
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const digestLimit = options.digestLimit ?? DEFAULT_DIGEST_LIMIT;
 
+  const logger = ports.logger;
+  const runId = ports.runtimeMetadata.getRunId();
+
   // Build identity context once. This shape flows to tool runtimes via the
   // AI SDK's `experimental_context` seam.
   const identity = buildRuntimeIdentityContext({
@@ -119,10 +138,19 @@ export async function runAgentTurn(
   // 3. Resolve model id. Caller wins; fall back to employee config.
   let modelId = input.modelId;
   if (!modelId) {
-    const employee = await ports.employee.loadEmployeeRuntimeConfig({
-      orgId: input.orgId,
-      employeeId: input.employeeId,
-    });
+    let employee;
+    try {
+      employee = await ports.employee.loadEmployeeRuntimeConfig({
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+      });
+    } catch (cause) {
+      return err({
+        kind: "validation",
+        message: `Employee provider failed: ${errorMessage(cause)}`,
+        cause,
+      });
+    }
     modelId = employee.defaultModelId;
   }
   if (!modelId) {
@@ -133,12 +161,21 @@ export async function runAgentTurn(
   }
 
   // 4. Load attachments & assemble user content.
-  const attachments = input.hasAttachments
-    ? await ports.history.loadInboundAttachments({
-        orgId: input.orgId,
-        messageId: input.inputMessageId,
-      })
-    : [];
+  let attachments;
+  try {
+    attachments = input.hasAttachments
+      ? await ports.history.loadInboundAttachments({
+          orgId: input.orgId,
+          messageId: input.inputMessageId,
+        })
+      : [];
+  } catch (cause) {
+    return err({
+      kind: "history_unavailable",
+      message: `Attachment load failed: ${errorMessage(cause)}`,
+      cause,
+    });
+  }
   const userContent = await assembleUserContent({
     text: input.prompt,
     attachments,
@@ -152,9 +189,11 @@ export async function runAgentTurn(
     messageId: input.inputMessageId,
   });
 
-  // 5. Load skill context, design system, memory recall (best-effort).
+  // 5. Load skill context, design system, memory recall (best-effort with
+  // observable failures via the Logger port; the loop continues with
+  // null/empty values).
   const [skillContextSection, designSystem, digestHits] = await Promise.all([
-    safeCall(() =>
+    safeCall(logger, "skillContext.loadAvailableSkillsContext", () =>
       ports.skillContext.loadAvailableSkillsContext({
         orgId: input.orgId,
         employeeId: input.employeeId,
@@ -162,7 +201,7 @@ export async function runAgentTurn(
         ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       }),
     ),
-    safeCall(() =>
+    safeCall(logger, "designSystem.loadDesignSystem", () =>
       ports.designSystem.loadDesignSystem({
         orgId: input.orgId,
         employeeId: input.employeeId,
@@ -170,7 +209,7 @@ export async function runAgentTurn(
         ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       }),
     ),
-    safeCall(() =>
+    safeCall(logger, "memoryRead.recallDigest", () =>
       ports.memoryRead.recallDigest({
         scope: {
           kind: "employee",
@@ -183,33 +222,45 @@ export async function runAgentTurn(
     ),
   ]);
 
-  // 6. Build minimal system instructions. The full prompt-fragment registry
-  // lives in `packages/agent-core/src/prompts`. The turn loop composes a
-  // compact runtime prompt: conversation/task framing, available memory,
-  // optional design system / skill context.
-  const instructions = buildInstructions({
-    employeeId: input.employeeId,
-    conversationId: input.conversationId,
-    digestSnippets: digestHits ?? [],
-    designSystem: designSystem ?? null,
-    skillContextSection: skillContextSection ?? null,
-  });
-
-  // 7. Build tools.
-  const tools = await ports.toolRegistry.buildTools({
+  // 6. Build system instructions. When the wrapper supplies a PromptBuilder
+  // we use it; otherwise the loop renders a compact default. Phase 16 will
+  // land the rich `agent-system-prompt.ts` builder behind this port.
+  const promptInput: PromptBuilderInput = {
     orgId: input.orgId,
     employeeId: input.employeeId,
     conversationId: input.conversationId,
     ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
-    ...(input.localFileNodeId !== undefined
-      ? { localFileNodeId: input.localFileNodeId }
-      : {}),
-    ...(input.localFileWorkspaceGrantId !== undefined
-      ? {
-          localFileWorkspaceGrantId: input.localFileWorkspaceGrantId,
-        }
-      : {}),
-  });
+    userPrompt: input.prompt,
+    digestSnippets: digestHits ?? [],
+    designSystem: designSystem ?? null,
+    skillContextSection: skillContextSection ?? null,
+  };
+  const instructions = await resolvePrompt(ports.promptBuilder, promptInput);
+
+  // 7. Build tools.
+  let tools;
+  try {
+    tools = await ports.toolRegistry.buildTools({
+      orgId: input.orgId,
+      employeeId: input.employeeId,
+      conversationId: input.conversationId,
+      ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      ...(input.localFileNodeId !== undefined
+        ? { localFileNodeId: input.localFileNodeId }
+        : {}),
+      ...(input.localFileWorkspaceGrantId !== undefined
+        ? {
+            localFileWorkspaceGrantId: input.localFileWorkspaceGrantId,
+          }
+        : {}),
+    });
+  } catch (cause) {
+    return err({
+      kind: "tool_registry_failed",
+      message: errorMessage(cause),
+      cause,
+    });
+  }
   const availableToolNames = Object.keys(tools);
 
   // 8. Cancellation check before kicking the model stream.
@@ -217,9 +268,11 @@ export async function runAgentTurn(
   if (preStreamCancel !== null) return ok(preStreamCancel);
 
   // Assemble the messages array the model sees: history + new user turn.
-  const userTurnMessage: ModelMessage = {
-    role: "user",
-    content: userContent,
+  // M4: build the user-turn message with explicit type narrowing so we
+  // do not need an `as` cast.
+  const userTurnMessage = {
+    role: "user" as const,
+    content: userContent satisfies UserContent,
   };
   const seedMessages: readonly ModelMessage[] = [
     ...history,
@@ -280,12 +333,205 @@ export async function runAgentTurn(
   const postStreamCancel = await checkCancellation(ports);
   if (postStreamCancel !== null) return ok(postStreamCancel);
 
-  // 11. Successful turn — return what was produced. Persistence of the
-  // assistant UI messages is owned by the runtime wrapper because the
-  // canonical persistence path differs (Convex mutation vs. SQLite ledger).
+  // 11. Best-effort post-stream port wiring (Work Item 2 / H1).
+  // ---------------------------------------------------------------------
+  // 11a. BillingMeter — record model token usage. Best-effort; failures
+  // log via Logger but do not break the turn.
+  try {
+    await ports.billing.recordModelUsage({
+      orgId: input.orgId,
+      employeeId: input.employeeId,
+      runId,
+      modelId,
+      ...(streamResult.totalUsage?.inputTokens !== undefined
+        ? { inputTokens: streamResult.totalUsage.inputTokens }
+        : {}),
+      ...(streamResult.totalUsage?.outputTokens !== undefined
+        ? { outputTokens: streamResult.totalUsage.outputTokens }
+        : {}),
+    });
+  } catch (cause) {
+    logger.warn("billing.recordModelUsage failed", {
+      runId,
+      error: errorMessage(cause),
+    });
+  }
+
+  // 11b. ArtifactPromotionPort — scan assistant UI messages for
+  // <artifact>...</artifact> blocks. For each one, build an evaluation
+  // input, ask the policy whether to promote, and (if so) call promote().
+  // The policy in agent-core defaults to skip-everything; cloud wrappers
+  // can inject a real policy without changing the loop.
+  let artifactSeq = 0;
+  for (const uiMessage of streamResult.uiMessages) {
+    if (uiMessage.role !== "assistant") continue;
+    const text = uiMessageText(uiMessage);
+    if (text.length === 0 || !text.includes("<artifact")) continue;
+    const candidates = extractArtifactCandidates(text);
+    for (const candidate of candidates) {
+      artifactSeq += 1;
+      const evalInput = {
+        resultRefId: `${runId}:artifact:${artifactSeq}`,
+        mimeType: candidate.mimeType,
+        sizeBytes: candidate.sizeBytes,
+        sourceToolName: "assistant_artifact_block",
+        isUserFacing: true,
+        explicitPromote: true,
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+        agentRunId: runId,
+        ...(input.conversationId
+          ? { conversationId: input.conversationId }
+          : {}),
+        ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      };
+      let decision;
+      try {
+        decision = ports.artifactPromotion.policy.evaluate(evalInput);
+      } catch (cause) {
+        logger.warn("artifactPromotion.policy.evaluate threw", {
+          runId,
+          error: errorMessage(cause),
+        });
+        continue;
+      }
+      if (decision.kind !== "promote") {
+        logger.info("artifact skipped by policy", {
+          runId,
+          reason: decision.reason,
+        });
+        continue;
+      }
+      // Build a draft from the candidate when the policy returns a bare
+      // promote (no draft attached). The promotion policy contract allows
+      // either shape; agent-core's default policy returns `skip` only.
+      const draft: ArtifactDraft =
+        "draft" in decision && decision.draft
+          ? decision.draft
+          : {
+              orgId: input.orgId,
+              employeeId: input.employeeId,
+              ...(input.conversationId
+                ? { conversationId: input.conversationId }
+                : {}),
+              ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+              title: candidate.title,
+              summary: "",
+              kind: candidate.kind,
+              mimeType: candidate.mimeType,
+              sizeBytes: candidate.sizeBytes,
+              status: "draft",
+              sourceTool: "assistant_artifact_block",
+              provenance: {
+                agentRunId: runId,
+                resultRefId: evalInput.resultRefId,
+              },
+            };
+      const promoteResult = await ports.artifactPromotion.promote({
+        draft,
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+        conversationId: input.conversationId,
+        agentRunId: runId,
+      });
+      if (!promoteResult.ok) {
+        logger.warn("artifactPromotion.promote returned err", {
+          runId,
+          error: promoteResult.error.message,
+        });
+      }
+    }
+  }
+
+  // 11c. ProjectionWriter — write the assistant timeline rows. The loop
+  // calls writeMessageTimeline once per assistant UI message with an
+  // idempotency key derived from (runId, seq, "message_timeline"). Empty
+  // UI message ids are filtered out so the projection never sees blanks.
+  const projectedIds: string[] = [];
+  let projectionSeq = 0;
+  for (const uiMessage of streamResult.uiMessages) {
+    if (uiMessage.role !== "assistant") continue;
+    const messageId = uiMessageId(uiMessage);
+    if (messageId.length === 0) {
+      logger.warn("projection skipped: empty uiMessage.id", { runId });
+      continue;
+    }
+    projectionSeq += 1;
+    const idempotencyKey = buildIdempotencyKey({
+      agentRunId: runId,
+      seq: projectionSeq,
+      itemKind: "message_timeline",
+    });
+    if (idempotencyKey === null) {
+      logger.warn("projection skipped: idempotency key too long", {
+        runId,
+        seq: projectionSeq,
+      });
+      continue;
+    }
+    const writeResult = await ports.projectionWriter.writeMessageTimeline(
+      {
+        eventType: "message.created",
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+        conversationId: input.conversationId,
+        messageId,
+        role: "assistant",
+        kind: "chat",
+      },
+      idempotencyKey,
+    );
+    if (!writeResult.ok) {
+      logger.warn("projectionWriter.writeMessageTimeline returned err", {
+        runId,
+        messageId,
+        error: writeResult.error.kind,
+      });
+      continue;
+    }
+    projectedIds.push(messageId);
+  }
+
+  // 11d. MemoryWritePort — minimal extractor. We scan the user prompt for
+  // a confirmation marker ("Remember:" line) and upsert it as a `context`
+  // memory item. This is intentionally conservative; richer extraction
+  // (LLM-based memory synthesis) is Phase 17+ work.
+  for (const candidate of extractMemoryCandidatesFromPrompt(input.prompt)) {
+    const draft: MemoryItemDraft = {
+      orgId: input.orgId,
+      employeeId: input.employeeId,
+      type: "context",
+      category: null,
+      content: candidate,
+      source: `agent-turn:${runId}`,
+      confidence: 0.5,
+      isActive: true,
+      entity: null,
+      sourceConversationId: input.conversationId,
+      pinnedByUser: false,
+      pinnedAt: null,
+      modality: "fact",
+      writtenBy: "agent",
+    };
+    const memResult = await ports.memoryWrite.upsert({
+      scope: {
+        kind: "employee",
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+      },
+      draft,
+    });
+    if (!memResult.ok) {
+      logger.warn("memoryWrite.upsert returned err", {
+        runId,
+        error: memResult.error.message,
+      });
+    }
+  }
+
   return ok({
     cancelled: false,
-    persistedAssistantMessageIds: streamResult.uiMessages.map(uiMessageId),
+    projectedAssistantMessageIds: projectedIds,
     stepCount: streamResult.steps.length,
   });
 }
@@ -315,12 +561,34 @@ function errorMessage(error: unknown): string {
   return "unknown error";
 }
 
-async function safeCall<T>(fn: () => Promise<T>): Promise<T | null> {
+/**
+ * Best-effort port call. Failures still return `null` so the turn loop
+ * proceeds with empty data (matches the legacy behavior), but the Logger
+ * port now records the failure (H2 — silent swallow was the original bug).
+ */
+async function safeCall<T>(
+  logger: Logger,
+  portName: string,
+  fn: () => Promise<T>,
+): Promise<T | null> {
   try {
     return await fn();
-  } catch {
+  } catch (cause) {
+    logger.warn(`${portName} failed (continuing with null)`, {
+      error: errorMessage(cause),
+    });
     return null;
   }
+}
+
+async function resolvePrompt(
+  builder: PromptBuilder | undefined,
+  input: PromptBuilderInput,
+): Promise<string> {
+  if (builder !== undefined) {
+    return Promise.resolve(builder.build(input));
+  }
+  return buildDefaultInstructions(input);
 }
 
 function stepToolNames(step: unknown): string[] {
@@ -343,15 +611,115 @@ function uiMessageId(message: { id?: unknown }): string {
   return typeof message.id === "string" ? message.id : "";
 }
 
-interface BuildInstructionsInput {
-  readonly employeeId: string;
-  readonly conversationId: string;
-  readonly digestSnippets: readonly { readonly text: string; readonly score?: number }[];
-  readonly designSystem: string | null;
-  readonly skillContextSection: string | null;
+function uiMessageText(message: UIMessage): string {
+  const parts = (message as { parts?: unknown }).parts;
+  if (!Array.isArray(parts)) return "";
+  const chunks: string[] = [];
+  for (const part of parts) {
+    if (part === null || typeof part !== "object") continue;
+    const rec = part as { type?: unknown; text?: unknown };
+    if (rec.type === "text" && typeof rec.text === "string") {
+      chunks.push(rec.text);
+    }
+  }
+  return chunks.join("");
 }
 
-function buildInstructions(input: BuildInstructionsInput): string {
+/** Minimal artifact-block extractor mirroring `artifact-blocks.ts`. */
+interface ArtifactCandidate {
+  readonly title: string;
+  readonly kind: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
+
+const ARTIFACT_OPEN_RE = /<artifact\b([^>]*)>/gi;
+const ARTIFACT_CLOSE = "</artifact>";
+
+function extractArtifactCandidates(text: string): ArtifactCandidate[] {
+  const candidates: ArtifactCandidate[] = [];
+  ARTIFACT_OPEN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ARTIFACT_OPEN_RE.exec(text)) !== null) {
+    const openEnd = match.index + match[0].length;
+    const closeIndex = text.indexOf(ARTIFACT_CLOSE, openEnd);
+    if (closeIndex < 0) break;
+    const body = text.slice(openEnd, closeIndex);
+    const attrs = parseArtifactAttrs(match[1] ?? "");
+    const kindRaw =
+      attrs.kind ?? attrs.type ?? attrs.mediaType ?? "text/plain";
+    const kind = normalizeArtifactKind(kindRaw);
+    const mimeType = mimeForKind(kind, attrs.mediaType);
+    const title =
+      attrs.title ??
+      attrs.name ??
+      attrs.identifier ??
+      `artifact-${candidates.length + 1}`;
+    candidates.push({
+      title: title.slice(0, 256),
+      kind,
+      mimeType,
+      sizeBytes: new TextEncoder().encode(body).byteLength,
+    });
+  }
+  return candidates;
+}
+
+const ATTR_RE = /([a-zA-Z_:][a-zA-Z0-9_:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+function parseArtifactAttrs(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  ATTR_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ATTR_RE.exec(raw)) !== null) {
+    const name = match[1];
+    if (name === undefined) continue;
+    out[name] = match[2] ?? match[3] ?? "";
+  }
+  return out;
+}
+
+function normalizeArtifactKind(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes("html")) return "html";
+  if (lower.includes("markdown") || lower === "md") return "markdown";
+  if (lower.includes("code") || lower.includes("javascript") || lower.includes("typescript")) {
+    return "code";
+  }
+  return "html";
+}
+
+function mimeForKind(kind: string, override?: string): string {
+  if (override && override.length > 0) return override.slice(0, 256);
+  switch (kind) {
+    case "markdown":
+      return "text/markdown";
+    case "code":
+      return "text/plain";
+    case "html":
+    default:
+      return "text/html";
+  }
+}
+
+/**
+ * Minimal memory extractor: looks for a `Remember:` prefix on a standalone
+ * line in the user prompt and treats the remainder of the line as a memory
+ * candidate. This is intentionally conservative; richer extraction will
+ * land in Phase 17+ alongside the durable memory consolidation pipeline.
+ */
+const MEMORY_LINE_RE = /^\s*Remember:\s*(.+?)\s*$/gim;
+function extractMemoryCandidatesFromPrompt(prompt: string): string[] {
+  MEMORY_LINE_RE.lastIndex = 0;
+  const out: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = MEMORY_LINE_RE.exec(prompt)) !== null) {
+    const text = match[1];
+    if (typeof text === "string" && text.length > 0) out.push(text);
+  }
+  return out;
+}
+
+function buildDefaultInstructions(input: PromptBuilderInput): string {
   const digestBullets =
     input.digestSnippets.length > 0
       ? input.digestSnippets

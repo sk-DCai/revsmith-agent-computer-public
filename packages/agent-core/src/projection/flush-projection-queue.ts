@@ -26,7 +26,7 @@ import type {
 } from "@revsmith/agent-harness";
 import { AgentRunEventSchema, type AgentRunEvent } from "@revsmith/agent-harness";
 import { ArtifactDraftSchema } from "../artifact-promotion/artifact-draft.js";
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import { PromotedTaskDraftSchema } from "../task-promotion/promoted-task-draft.js";
 import { mapApprovalOrInterruptEvent } from "./event-mappers/approval-or-interrupt-mapper.js";
 import { mapArtifactMetadataEvent } from "./event-mappers/artifact-metadata-mapper.js";

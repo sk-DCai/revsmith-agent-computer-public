@@ -10,7 +10,7 @@
 // `CredentialBrokerError` so consumers can compose against a single error
 // taxonomy across the broker port and the keychain port.
 
-import type { Result } from "../memory/write/result.js";
+import type { Result } from "../shared/result.js";
 import type { CredentialBrokerError } from "./credential-result.js";
 
 export interface OsKeychainPort {

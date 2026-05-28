@@ -18,7 +18,7 @@
 //     broker minted (scoped clients and leases alike), and `not_found`
 //     otherwise.
 
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import type { CredentialBrokerPort } from "./credential-broker-port.js";
 import {
   CredentialRequestSchema,

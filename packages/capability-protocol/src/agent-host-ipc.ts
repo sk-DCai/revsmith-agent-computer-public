@@ -128,6 +128,28 @@ const modelRouteSchema = z.string().min(1).max(128).regex(
 );
 
 // agentHost.startRun --------------------------------------------------------
+//
+// Pre-Phase 16 Work Item 2: extended with `userPrompt`, `messages`,
+// `inputMessageId`, `hasAttachments`, `taskId`, `localFileWorkspaceGrantId`,
+// and `localFileNodeId` so the agent-host can run a real turn through the
+// shared `runAgentTurn`. This is a pre-launch breaking IPC change — old
+// renderer code shipping bare start-run requests without a prompt is
+// rejected at the Zod boundary. No compat shim.
+
+// Bounded shape for the AI SDK `ModelMessage` we carry across IPC. The
+// agent-host validates structure here and the turn loop re-imports the AI
+// SDK type at the in-process boundary. We intentionally keep this loose
+// (the AI SDK shape evolves per version) and let the loop's downstream
+// types narrow it.
+const ipcModelMessageSchema = z
+  .object({
+    role: z.enum(["system", "user", "assistant", "tool"]),
+    // `content` may be a string or an array of typed parts depending on
+    // role. We bound the total JSON size by limiting the message array
+    // length on the outer schema.
+    content: z.unknown(),
+  })
+  .passthrough();
 
 export const agentHostStartRunRequestSchema = z.object({
   agentRunId: agentRunIdSchema,
@@ -141,6 +163,26 @@ export const agentHostStartRunRequestSchema = z.object({
   grants: z.array(workspaceGrantSchema).max(64),
   skills: z.array(z.string().min(1)).max(100),
   memoryRefs: z.array(z.string().min(1)).max(100),
+  // Work Item 2 — start-run carries everything `runAgentTurn` needs.
+  /** User prompt text for this turn. */
+  userPrompt: z.string().max(32_000),
+  /** Already-persisted inbound message id. The loop does NOT re-persist it. */
+  inputMessageId: z.string().min(1).max(128),
+  /** Whether the inbound message carried attachment descriptors. */
+  hasAttachments: z.boolean(),
+  /**
+   * Compacted thread history the runtime supplies up front so the
+   * agent-host does not need to round-trip Convex from inside a process
+   * boundary. Capped at 200 messages to keep IPC payloads bounded; the
+   * desktop history reader trims to this window before sending.
+   */
+  messages: z.array(ipcModelMessageSchema).max(200).default([]),
+  /** Product task row id when this turn is part of a promoted/external task. */
+  taskId: z.string().min(1).max(128).optional(),
+  /** Active workspace grant used for local-file tool dispatch. */
+  localFileWorkspaceGrantId: z.string().min(1).max(128).optional(),
+  /** Desktop capability node used for local-file tool dispatch. */
+  localFileNodeId: z.string().min(1).max(128).optional(),
 });
 
 export type AgentHostStartRunRequest = z.infer<

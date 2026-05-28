@@ -10,9 +10,9 @@
 //   - in-memory test broker                     → this chunk
 //
 // Reuses the existing `Result<T, E>` shape exported from
-// `../memory/write/result.js` — no `neverthrow` runtime dep is added.
+// `../shared/result.js` — no `neverthrow` runtime dep is added.
 
-import type { Result } from "../memory/write/result.js";
+import type { Result } from "../shared/result.js";
 import type { CredentialRequest } from "./credential-request.js";
 import type {
   CredentialBrokerError,

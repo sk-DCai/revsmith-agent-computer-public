@@ -23,7 +23,7 @@ import {
 } from "@revsmith/agent-harness";
 import { err as nvErr, ok as nvOk } from "neverthrow";
 import { z } from "zod";
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import type { ApprovalId, GrantPort } from "./grant-port.js";
 import { GrantIdSchema, type GrantId } from "./grant-port.js";
 import {

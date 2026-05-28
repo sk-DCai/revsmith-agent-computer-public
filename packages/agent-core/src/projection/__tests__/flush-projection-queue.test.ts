@@ -4,7 +4,7 @@ import {
   type ProjectionQueueItem,
 } from "@revsmith/agent-harness";
 import { describe, expect, it, vi } from "vitest";
-import { err, ok, type Result } from "../../memory/write/result.js";
+import { err, ok, type Result } from "../../shared/result.js";
 import { flushProjectionQueue } from "../flush-projection-queue.js";
 import type { ProjectionError } from "../projection-error.js";
 import type {

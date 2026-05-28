@@ -109,6 +109,9 @@ describe("resultRefStorageSchema", () => {
 });
 
 describe("agentHostStartRunRequestSchema", () => {
+  // Pre-Phase 16 Work Item 2 extended the schema with `userPrompt`,
+  // `inputMessageId`, and `hasAttachments`. Existing fixtures get the
+  // new required fields added here so the schema accepts them.
   const valid = {
     agentRunId: "run-1",
     agentThreadId: "thread-1",
@@ -118,6 +121,9 @@ describe("agentHostStartRunRequestSchema", () => {
     grants: [validGrant],
     skills: ["plan", "code"],
     memoryRefs: [],
+    userPrompt: "hi",
+    inputMessageId: "msg-in-1",
+    hasAttachments: false,
   };
 
   it("accepts a representative valid payload", () => {

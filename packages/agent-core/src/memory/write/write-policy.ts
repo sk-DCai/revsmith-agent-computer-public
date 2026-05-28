@@ -16,7 +16,7 @@ import {
   type MemoryStorePort,
 } from "../memory-store-port.js";
 import { containsSensitiveData } from "./redact-sensitive.js";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "../../shared/result.js";
 
 export type WritePolicyError =
   | { code: "provenance_invalid"; detail: string }

@@ -14,7 +14,7 @@
 // policy is the place to wire it in.
 
 import type { MemoryItem, MemoryItemDraft, MemoryStorePort } from "../memory-store-port.js";
-import { err, ok, type Result } from "./result.js";
+import { err, ok, type Result } from "../../shared/result.js";
 import { evaluateWrite, type WritePolicyError } from "./write-policy.js";
 
 export type SupersedeError =

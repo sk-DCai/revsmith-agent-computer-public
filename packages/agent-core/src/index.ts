@@ -58,7 +58,7 @@ export {
   type SelectMemoriesForContextInput,
 } from "./memory/retrieval/select-memories.js";
 
-export { err, ok, type Result } from "./memory/write/result.js";
+export { err, ok, type Result } from "./shared/result.js";
 
 export {
   containsSensitiveData,
@@ -704,11 +704,14 @@ export {
   type EmployeeRuntimeSnapshot,
   type HistoryProvider,
   type InboundAttachment,
+  type Logger,
   type MemoryReadPort,
   type MemoryWritePort,
   type OnStepFinishCallback,
   type PrepareStepCallback,
   type ProjectionWriter,
+  type PromptBuilder,
+  type PromptBuilderInput,
   type RunAgentTurnCancelled,
   type RunAgentTurnError,
   type RunAgentTurnErrorKind,

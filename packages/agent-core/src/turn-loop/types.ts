@@ -18,9 +18,9 @@
 // exports. Zod schemas wrap the boundary inputs the loop accepts from a
 // runtime wrapper so callers cannot smuggle in extra fields.
 
-import type { ModelMessage, ToolSet, UIMessage, UIMessageChunk } from "ai";
+import type { ModelMessage, ToolSet, UIMessage } from "ai";
 import { z } from "zod";
-import type { Result } from "../memory/write/result.js";
+import type { Result } from "../shared/result.js";
 import type { ConvexProjectionWriter } from "../projection/projection-writer-port.js";
 import type { ArtifactPromotionPolicy } from "../artifact-promotion/artifact-promotion-policy.js";
 import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
@@ -83,8 +83,17 @@ export type RunAgentTurnInput = z.infer<typeof RunAgentTurnInputSchema>;
 
 export interface RunAgentTurnSuccess {
   readonly cancelled: false;
-  /** Whether the runtime persisted any assistant UI messages. */
-  readonly persistedAssistantMessageIds: readonly string[];
+  /**
+   * Ids of the assistant UI messages the loop projected via the
+   * `ProjectionWriter` port. Empty when the model produced no assistant
+   * message or when the projection writer returned `err` for every entry
+   * (caller can inspect logs via the Logger port to distinguish).
+   *
+   * Previously named `persistedAssistantMessageIds` which lied — the loop
+   * never persisted anything because the projection-writer port was
+   * unused. Renamed in Work Item 2.
+   */
+  readonly projectedAssistantMessageIds: readonly string[];
   /** Number of LLM steps the agent ran. */
   readonly stepCount: number;
 }
@@ -163,21 +172,20 @@ export interface ToolRegistry {
 export type ProjectionWriter = ConvexProjectionWriter;
 
 /**
- * Stream writer — owns the writable target *and* executes the model stream.
+ * Stream writer — executes the model stream against the runtime's writable.
  *
- * Rationale: the AI SDK's `DurableAgent.stream({ writable })` couples the
- * write target to the streaming call. Keeping both behind one port means the
- * turn loop only needs a single seam to swap Workflow runtime
- * (`getWritable<UIMessageChunk>()` + Workflow durable agent) for the desktop
- * agent-host ledger writable + local DurableAgent driver.
+ * Work Item 2 (H3): the previous `getWritable()` method was declared but
+ * never called by the turn loop. The writable is purely an implementation
+ * detail of the wrapper (Workflow's `getWritable<UIMessageChunk>()` in the
+ * cloud; agent-host ledger bridge on desktop). Keeping it as a private
+ * field of the implementation removes a misleading port method.
  *
- * The wrapper supplies `runAgentStream`, which takes the inputs the loop has
- * assembled (instructions, messages, tools, activeTools selector, callbacks)
- * and returns the AI SDK accumulated result.
+ * The wrapper supplies `runAgentStream`, which takes the inputs the loop
+ * has assembled (instructions, messages, tools, activeTools selector,
+ * callbacks) and returns the AI SDK accumulated result. The wrapper is
+ * responsible for piping the AI SDK stream into its own writable.
  */
 export interface StreamWriter {
-  /** Underlying writable the runtime wrapper exposes. */
-  getWritable(): WritableStream<UIMessageChunk>;
   runAgentStream(input: AgentStreamInput): Promise<AgentStreamResult>;
 }
 
@@ -216,6 +224,17 @@ export interface AgentStreamResult {
   readonly uiMessages: readonly UIMessage[];
   readonly steps: readonly unknown[];
   readonly finishReason: string | null;
+  /**
+   * Total token usage reported by the model provider for this turn. The
+   * loop forwards this verbatim to `BillingMeter.recordModelUsage` so the
+   * billing port stays runtime-neutral. Both fields are optional because
+   * not every provider reports counts and not every runtime wrapper needs
+   * to surface them.
+   */
+  readonly totalUsage?: {
+    readonly inputTokens?: number;
+    readonly outputTokens?: number;
+  };
 }
 
 /** Runtime metadata port — exposes the runtime-stable ids. */
@@ -331,14 +350,66 @@ export interface ArtifactPromotionPort {
   }): Promise<Result<void, { kind: "projection_failed"; message: string }>>;
 }
 
+/**
+ * Logger port — Work Item 2 (H2). The previous `safeCall(...) → null`
+ * pattern silently swallowed errors from skill-context, design-system, and
+ * memory-recall loads, leaving wrappers blind to degraded prompts. The
+ * Logger port surfaces those silent catches without changing best-effort
+ * behavior (the loop still proceeds with empty/null values).
+ *
+ * Cloud wrappers attach this to their Workflow telemetry; desktop wrappers
+ * attach it to the agent-host stderr/local-log channel. Tests use a
+ * recording fake.
+ */
+export interface Logger {
+  info(message: string, context?: Readonly<Record<string, unknown>>): void;
+  warn(message: string, context?: Readonly<Record<string, unknown>>): void;
+  error(message: string, context?: Readonly<Record<string, unknown>>): void;
+}
+
+/**
+ * Prompt builder port — Work Item 2 (M1). The shared turn loop ships a
+ * compact default instruction string (sufficient for desktop V1 + tests),
+ * but cloud and desktop wrappers can swap in richer prompt assembly such
+ * as the legacy `apps/web/src/workflows/_lib/agent-system-prompt.ts`
+ * (Phase 16 will land its move into `packages/agent-core/src/prompts`).
+ *
+ * The port receives the runtime-resolved pieces the loop already has
+ * (employee identity, recalled memory snippets, optional design-system /
+ * skill-context sections) and returns the assistant's `instructions`
+ * string for the AI SDK `DurableAgent` call.
+ */
+export interface PromptBuilder {
+  build(input: PromptBuilderInput): string | Promise<string>;
+}
+
+export interface PromptBuilderInput {
+  readonly orgId: string;
+  readonly employeeId: string;
+  readonly conversationId: string;
+  readonly taskId?: string;
+  readonly userPrompt: string;
+  readonly digestSnippets: readonly {
+    readonly text: string;
+    readonly score?: number;
+  }[];
+  readonly designSystem: string | null;
+  readonly skillContextSection: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Aggregate ports bundle
 // ---------------------------------------------------------------------------
 
 /**
- * The 13 runtime ports the turn loop requires. Runtime wrappers in
+ * Runtime ports the turn loop requires. Runtime wrappers in
  * `apps/agent-worker` and `apps/desktop/electron/agent-host` construct one
  * of these and pass it to `runAgentTurn`.
+ *
+ * The 13 original ports cover history/tools/stream/projection/memory/etc.
+ * Work Item 2 adds `logger` (H2 — observability for best-effort loads)
+ * and an optional `promptBuilder` (M1 — wrappers can substitute the
+ * default compact instructions for richer prompt assembly).
  */
 export interface RunAgentTurnPorts {
   readonly history: HistoryProvider;
@@ -354,6 +425,13 @@ export interface RunAgentTurnPorts {
   readonly designSystem: DesignSystemProvider;
   readonly billing: BillingMeter;
   readonly artifactPromotion: ArtifactPromotionPort;
+  readonly logger: Logger;
+  /**
+   * Optional. When omitted, the loop uses the built-in compact prompt
+   * (employee + conversation + memory bullets + optional design / skill
+   * sections). Wrappers supplying a rich prompt assembly inject one here.
+   */
+  readonly promptBuilder?: PromptBuilder;
 }
 
 // ---------------------------------------------------------------------------

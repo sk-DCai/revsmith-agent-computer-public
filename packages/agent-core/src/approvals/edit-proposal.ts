@@ -20,7 +20,7 @@
 //   - `delete`      → "after" is empty; before = previewBytes.
 
 import { z } from "zod";
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 
 export const EDIT_PROPOSAL_MODES = [
   "write",

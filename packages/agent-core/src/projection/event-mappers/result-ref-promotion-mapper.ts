@@ -13,7 +13,7 @@
 // This module is pure — no IO, no Convex.
 
 import { z } from "zod";
-import { err, ok, type Result } from "../../memory/write/result.js";
+import { err, ok, type Result } from "../../shared/result.js";
 import type {
   ArtifactPromotionCandidateEvent,
 } from "../../artifact-promotion/promotion-handler.js";

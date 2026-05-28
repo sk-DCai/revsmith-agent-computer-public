@@ -16,7 +16,7 @@
 //     tool args; mappers re-assert via Zod parse at the boundary.
 
 import { z } from "zod";
-import type { Result } from "../memory/write/result.js";
+import type { Result } from "../shared/result.js";
 import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
 import type { PromotedTaskDraft } from "../task-promotion/promoted-task-draft.js";
 import type {

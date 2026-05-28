@@ -21,7 +21,7 @@
 //   matches the Convex schema: lease state must transition to
 //   `denied|failed` rather than be left dangling.
 
-import { err, ok, type Result } from "../memory/write/result.js";
+import { err, ok, type Result } from "../shared/result.js";
 import type { ApprovalId, GrantId } from "./grant-port.js";
 import type {
   IdempotencyKey,
