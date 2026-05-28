@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   agentHostCheckpointSnapshotRequestSchema,
   agentHostCheckpointSnapshotResponseSchema,
+  agentHostPushConvexConfigRequestSchema,
+  agentHostPushConvexConfigResponseSchema,
   agentHostShutdownRequestSchema,
   agentHostShutdownResponseSchema,
   agentHostUpdateGrantsRequestSchema,
@@ -123,5 +125,87 @@ describe("agentHostCheckpointSnapshotRequestSchema", () => {
         seq: -1,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("agentHostPushConvexConfigRequestSchema", () => {
+  it("accepts both convexUrl and authToken", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        convexUrl: "https://example.convex.cloud",
+        authToken: "tok-abc",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("accepts URL-only (partial update before auth completes)", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        convexUrl: "https://example.convex.cloud",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("accepts token-only (partial update after silent refresh)", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        authToken: "tok-abc",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("accepts an empty payload (both fields optional)", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({}).success,
+    ).toBe(true);
+  });
+
+  it("rejects a non-URL convexUrl string", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        convexUrl: "not-a-url",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts an http:// URL at schema level (dispatcher enforces https:// guard)", () => {
+    // The Zod .url() validator accepts http:// — the https-only guard is
+    // enforced in the dispatcher handler, not in the schema.
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        convexUrl: "http://example.convex.cloud",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("rejects a convexUrl that exceeds 2048 characters", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        convexUrl: `https://example.convex.cloud/${"a".repeat(2048)}`,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects an authToken that exceeds 8192 characters", () => {
+    expect(
+      agentHostPushConvexConfigRequestSchema.safeParse({
+        authToken: "a".repeat(8193),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("emits an ok:true response shape", () => {
+    expect(
+      agentHostPushConvexConfigResponseSchema.safeParse({ ok: true }).success,
+    ).toBe(true);
+  });
+
+  it("emits an ok:false response shape with a typed error", () => {
+    expect(
+      agentHostPushConvexConfigResponseSchema.safeParse({
+        ok: false,
+        error: { kind: "validation_error", message: "bad input" },
+      }).success,
+    ).toBe(true);
   });
 });

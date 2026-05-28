@@ -132,3 +132,76 @@ export function parseAgentHostCheckpointSnapshotResponse(
 ): AgentHostCheckpointSnapshotResponse {
   return agentHostCheckpointSnapshotResponseSchema.parse(value);
 }
+
+// agentHost.pushConvexConfig ------------------------------------------------
+
+export const agentHostPushConvexConfigRequestSchema = z.object({
+  // Both optional for partial updates (URL-only on first spawn before auth
+  // completes; token-only after a silent refresh updates the access token).
+  convexUrl: z.string().url().max(2048).optional(),
+  authToken: z.string().max(8192).optional(),
+});
+
+export type AgentHostPushConvexConfigRequest = z.infer<
+  typeof agentHostPushConvexConfigRequestSchema
+>;
+
+export const agentHostPushConvexConfigResponseSchema = z.discriminatedUnion(
+  "ok",
+  [
+    z.object({ ok: z.literal(true) }),
+    z.object({
+      ok: z.literal(false),
+      error: ipcErrorSchema,
+    }),
+  ],
+);
+
+export type AgentHostPushConvexConfigResponse = z.infer<
+  typeof agentHostPushConvexConfigResponseSchema
+>;
+
+export function parseAgentHostPushConvexConfigRequest(
+  value: unknown,
+): AgentHostPushConvexConfigRequest {
+  return agentHostPushConvexConfigRequestSchema.parse(value);
+}
+
+export function parseAgentHostPushConvexConfigResponse(
+  value: unknown,
+): AgentHostPushConvexConfigResponse {
+  return agentHostPushConvexConfigResponseSchema.parse(value);
+}
+
+// agentHost.pushApprovalKey -------------------------------------------------
+
+export const agentHostPushApprovalKeyRequestSchema = z.object({
+  // Hex-encoded 32-byte HMAC-SHA256 key (exactly 64 lowercase hex chars).
+  // Never logged; the agent-host decodes to Buffer immediately and discards.
+  keyHex: z.string().length(64).regex(/^[0-9a-f]+$/),
+});
+
+export type AgentHostPushApprovalKeyRequest = z.infer<
+  typeof agentHostPushApprovalKeyRequestSchema
+>;
+
+export const agentHostPushApprovalKeyResponseSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: ipcErrorSchema }),
+]);
+
+export type AgentHostPushApprovalKeyResponse = z.infer<
+  typeof agentHostPushApprovalKeyResponseSchema
+>;
+
+export function parseAgentHostPushApprovalKeyRequest(
+  value: unknown,
+): AgentHostPushApprovalKeyRequest {
+  return agentHostPushApprovalKeyRequestSchema.parse(value);
+}
+
+export function parseAgentHostPushApprovalKeyResponse(
+  value: unknown,
+): AgentHostPushApprovalKeyResponse {
+  return agentHostPushApprovalKeyResponseSchema.parse(value);
+}

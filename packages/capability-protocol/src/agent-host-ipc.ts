@@ -110,15 +110,32 @@ export type IpcError = z.infer<typeof ipcErrorSchema>;
 // Phase 06 capabilities (verb-first short snake_case).
 const toolNameSchema = z.string().regex(/^[a-z][a-z0-9_]{1,62}$/);
 
+// agentRunId validator. Restricts to URL-safe alphanumeric + underscore/hyphen
+// so the value can never contain the `|` separator used in the HMAC payload
+// (prevents separator-collision token forgery). Max 128 chars bounds memory
+// and HMAC input size.
+const agentRunIdSchema = z.string().min(1).max(128).regex(
+  /^[A-Za-z0-9_-]+$/,
+  "agentRunId must be alphanumeric/underscore/hyphen only",
+);
+
+// modelRoute validator. Must be "provider/modelId" format to prevent
+// injection of URLs, filesystem paths, or arbitrary strings into the
+// DurableAgent constructor.
+const modelRouteSchema = z.string().min(1).max(128).regex(
+  /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.:-]+$/,
+  "modelRoute must be 'provider/modelId' format",
+);
+
 // agentHost.startRun --------------------------------------------------------
 
 export const agentHostStartRunRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   agentThreadId: z.string().min(1),
   conversationId: z.string().min(1),
   workflowRunId: z.string().min(1).optional(),
   employeeId: z.string().min(1),
-  modelRoute: z.string().min(1),
+  modelRoute: modelRouteSchema,
   // PR-28 review MED-2 (sec): cap grants array — other array fields on this
   // schema have explicit `.max(...)`, this one was missed.
   grants: z.array(workspaceGrantSchema).max(64),
@@ -134,7 +151,7 @@ export const agentHostStartRunResponseSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     runHandle: z.object({
-      agentRunId: z.string().min(1),
+      agentRunId: agentRunIdSchema,
       startedAt: z.number().int().nonnegative(),
     }),
   }),
@@ -163,7 +180,7 @@ export function parseAgentHostStartRunResponse(
 // agentHost.cancelRun -------------------------------------------------------
 
 export const agentHostCancelRunRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   reason: z.string().max(500),
 });
 
@@ -201,7 +218,7 @@ export function parseAgentHostCancelRunResponse(
 // agentHost.executeTool -----------------------------------------------------
 
 export const agentHostExecuteToolRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   seq: z.number().int().nonnegative(),
   toolName: toolNameSchema,
   // Tool input shape is determined per-tool. The agent-host re-validates with
@@ -252,7 +269,7 @@ export function parseAgentHostExecuteToolResponse(
 // agentHost.readVfs ---------------------------------------------------------
 
 export const agentHostReadVfsRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   vfsPath: vfsPathSchema,
   range: z
     .object({
@@ -303,7 +320,7 @@ export function parseAgentHostReadVfsResponse(
 // `interrupt_required` failure with the typed interrupt for the renderer.
 
 export const agentHostWriteVfsRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   vfsPath: vfsPathSchema,
   kind: z.union([z.literal("text"), z.literal("base64")]),
   bytes: z.string().max(MAX_VFS_READ_BYTES),
@@ -348,7 +365,7 @@ export function parseAgentHostWriteVfsResponse(
 // agentHost.createResultRef -------------------------------------------------
 
 export const agentHostCreateResultRefRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   // PR-28 review MED-10 (sec): enumerate `kind` to short verb-first
   // snake_case so a renderer cannot stamp arbitrary kind strings (e.g.,
   // dispatching alternate code paths in downstream consumers that switch
@@ -398,7 +415,7 @@ export function parseAgentHostCreateResultRefResponse(
 // agentHost.promoteResultRef ------------------------------------------------
 
 export const agentHostPromoteResultRefRequestSchema = z.object({
-  agentRunId: z.string().min(1),
+  agentRunId: agentRunIdSchema,
   refId: z.string().min(1),
   target: resultRefStorageSchema,
 });

@@ -114,7 +114,7 @@ describe("agentHostStartRunRequestSchema", () => {
     agentThreadId: "thread-1",
     conversationId: "conv-1",
     employeeId: "emp-1",
-    modelRoute: "anthropic:claude",
+    modelRoute: "anthropic/claude-3-5-sonnet",
     grants: [validGrant],
     skills: ["plan", "code"],
     memoryRefs: [],
