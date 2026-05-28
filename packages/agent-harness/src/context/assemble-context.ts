@@ -54,13 +54,22 @@ export interface AssembleContextHooks {
   ) => ReadonlyArray<unknown>;
   // `summarizeHistory` and `offloadHistory` are declared here so Phase 10
   // can wire the compaction pipeline without changing the public boundary.
-  // They are NOT invoked by Phase 04 - see comment in `assembleContext`.
+  // Phase 10 Chunk 5 activates these hooks inside `assembleContext`.
   readonly summarizeHistory?: (
     messages: ReadonlyArray<unknown>,
-  ) => Promise<{ summary: string; offloadedRefIds: string[] }>;
+  ) => Promise<{
+    summary: string;
+    offloadedPath: string;
+    offloadedMessageCount: number;
+    offloadedByteCount: number;
+  }>;
   readonly offloadHistory?: (
     messages: ReadonlyArray<unknown>,
-  ) => Promise<{ offloadedRefIds: string[] }>;
+  ) => Promise<{
+    offloadedPath: string;
+    offloadedMessageCount: number;
+    offloadedByteCount: number;
+  }>;
 }
 
 function normalizePath(
@@ -70,13 +79,16 @@ function normalizePath(
 }
 
 /**
- * Validates the input shape and applies any provided synchronous compaction
- * hooks in order: `compactMessages` then `truncateToolArgs`. The async
- * hooks (`summarizeHistory`, `offloadHistory`) are intentionally NOT invoked
- * here - real compaction policy is owned by Phase 10 and will plug those
- * ports in once token estimation lands. When no hooks are provided, the
- * function returns the input messages verbatim with zero drop counts and
- * `historyOffloaded: false`.
+ * Validates the input shape and applies compaction hooks in order:
+ * 1. `compactMessages` (sync) — token-estimate-based truncation
+ * 2. `truncateToolArgs` (sync) — stale tool arg truncation
+ * 3. `summarizeHistory` OR `offloadHistory` (async) — Phase 10 compaction
+ *
+ * When no hooks are provided, the function returns the input messages verbatim
+ * with zero drop counts and `historyOffloaded: false`.
+ *
+ * If `summarizeHistory` returns `offloadedMessageCount > 0`, a synthetic
+ * system message containing the summary text is prepended to `messages`.
  */
 export async function assembleContext(
   input: unknown,
@@ -109,10 +121,62 @@ export async function assembleContext(
     messages = hooks.truncateToolArgs(messages);
   }
 
+  // Async compaction: if summarizeHistory is provided, run it and inject the summary.
+  let droppedMessageCount = 0;
+  let droppedByteCount = 0;
+  let historyOffloaded = false;
+
+  if (hooks?.summarizeHistory !== undefined) {
+    let summarizeResult: {
+      summary: string;
+      offloadedPath: string;
+      offloadedMessageCount: number;
+      offloadedByteCount: number;
+    };
+    try {
+      summarizeResult = await hooks.summarizeHistory(messages);
+    } catch (e) {
+      return err({
+        kind: "vendor_error",
+        vendor: "ai_sdk",
+        message: e instanceof Error ? e.message : "summarizeHistory hook threw",
+      });
+    }
+    if (summarizeResult.offloadedMessageCount > 0) {
+      messages = [
+        { role: "system", content: summarizeResult.summary } as unknown,
+        ...messages,
+      ];
+      droppedMessageCount = summarizeResult.offloadedMessageCount;
+      droppedByteCount = summarizeResult.offloadedByteCount;
+      historyOffloaded = true;
+    }
+  } else if (hooks?.offloadHistory !== undefined) {
+    let offloadResult: {
+      offloadedPath: string;
+      offloadedMessageCount: number;
+      offloadedByteCount: number;
+    };
+    try {
+      offloadResult = await hooks.offloadHistory(messages);
+    } catch (e) {
+      return err({
+        kind: "vendor_error",
+        vendor: "ai_sdk",
+        message: e instanceof Error ? e.message : "offloadHistory hook threw",
+      });
+    }
+    if (offloadResult.offloadedMessageCount > 0) {
+      droppedMessageCount = offloadResult.offloadedMessageCount;
+      droppedByteCount = offloadResult.offloadedByteCount;
+      historyOffloaded = true;
+    }
+  }
+
   return ok({
     messages,
-    droppedMessageCount: 0,
-    droppedByteCount: 0,
-    historyOffloaded: false,
+    droppedMessageCount,
+    droppedByteCount,
+    historyOffloaded,
   });
 }

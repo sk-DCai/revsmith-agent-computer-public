@@ -216,6 +216,38 @@ export {
   type HarnessMessage,
   preserveToolPairs,
 } from "./context/preserve-tool-pairs.js";
+export {
+  truncateToolArgs,
+  type TruncateToolArgsOptions,
+} from "./context/truncate-tool-args.js";
+export {
+  offloadHistory,
+  type OffloadHistoryDeps,
+  type OffloadHistoryResult,
+} from "./context/offload-history.js";
+export {
+  summarizeHistory,
+  type GenerateTextFn,
+  type SummarizeHistoryDeps,
+  type SummarizeHistoryResult,
+} from "./context/summarize-history.js";
+export {
+  createCompactMessages,
+  type CompactMessagesOptions,
+} from "./context/compact-messages.js";
+export {
+  CHARS_PER_TOKEN,
+  defaultTokenizer,
+  estimateTokens,
+  type Tokenizer,
+} from "./context/token-estimator.js";
+export {
+  COMPACTION_TRIGGER_RATIO,
+  createThresholdPolicy,
+  DEFAULT_CONTEXT_TOKEN_LIMIT,
+  RECENT_MESSAGES_TO_KEEP,
+  type CompactionThresholdPolicy,
+} from "./context/threshold-policy.js";
 
 // Tools
 export {

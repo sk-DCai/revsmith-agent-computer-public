@@ -143,3 +143,62 @@ describe("assembleContext", () => {
     }
   });
 });
+
+describe("assembleContext — async hooks", () => {
+  it("injects summary as system message when summarizeHistory returns offloadedMessageCount > 0", async () => {
+    const summarizeHistory = vi.fn().mockResolvedValue({
+      summary: "Test summary",
+      offloadedPath: "/conversation_history/t/1.md",
+      offloadedMessageCount: 5,
+      offloadedByteCount: 1000,
+    });
+    const result = await assembleContext(
+      { agentRunId: RUN_ID, messages: [{ id: "m1" }] },
+      { summarizeHistory },
+    );
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.historyOffloaded).toBe(true);
+      expect(result.value.droppedMessageCount).toBe(5);
+      expect(result.value.droppedByteCount).toBe(1000);
+      // First message should be the injected system summary
+      const first = result.value.messages[0] as { role: string; content: string };
+      expect(first.role).toBe("system");
+      expect(first.content).toBe("Test summary");
+    }
+  });
+
+  it("historyOffloaded stays false when summarizeHistory returns 0 offloaded", async () => {
+    const summarizeHistory = vi.fn().mockResolvedValue({
+      summary: "",
+      offloadedPath: "",
+      offloadedMessageCount: 0,
+      offloadedByteCount: 0,
+    });
+    const result = await assembleContext(
+      { agentRunId: RUN_ID, messages: [{ id: "m1" }] },
+      { summarizeHistory },
+    );
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.historyOffloaded).toBe(false);
+    }
+  });
+
+  it("offloadHistory sets historyOffloaded true when offloadedMessageCount > 0", async () => {
+    const offloadHistory = vi.fn().mockResolvedValue({
+      offloadedPath: "/conversation_history/t/1.md",
+      offloadedMessageCount: 3,
+      offloadedByteCount: 500,
+    });
+    const result = await assembleContext(
+      { agentRunId: RUN_ID, messages: [{ id: "m1" }] },
+      { offloadHistory },
+    );
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.historyOffloaded).toBe(true);
+      expect(result.value.droppedMessageCount).toBe(3);
+    }
+  });
+});
