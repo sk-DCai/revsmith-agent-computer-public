@@ -302,6 +302,20 @@ export {
   type ToolExecutionContext,
   type ToolExecutionContextActor,
 } from "./tools/tool-execution-context.js";
+export {
+  adaptRuntimeTool,
+  type DurableAgentRuntimeTool,
+  type RuntimeToolAdapterContext,
+  type RuntimeToolAdapterOptions,
+  type RuntimeToolApprovalDecisionResult,
+  type RuntimeToolApprovalGate,
+  type RuntimeToolApprovalKind,
+  type RuntimeToolEmit,
+  type RuntimeToolGateOptions,
+  type RuntimeToolNotExecutedResult,
+  type RuntimeToolStepIdProvider,
+  type RuntimeToolStepRequest,
+} from "./tools/runtime-tool-adapter.js";
 
 // VFS
 export {
