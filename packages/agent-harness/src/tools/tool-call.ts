@@ -54,25 +54,50 @@ export const ToolErrorConnectionSchema = z
 
 export type ToolErrorConnection = z.infer<typeof ToolErrorConnectionSchema>;
 
-export const ToolErrorSchema = z.object({
-  kind: z.literal("tool_error"),
-  code: ToolErrorCodeSchema,
-  toolName: z.string().min(1),
-  message: z.string(),
-  cause: z.string().optional(),
-  // Optional retryability hint. When set, the runtime/orchestrator MAY
-  // retry this tool call without further model interaction. Phase 12
-  // (Composio wrapped-call, R6) sets `retryable: true` on rate-limit
-  // (HTTP 429) and 5xx vendor failures; auth failures (401/403) and
-  // most other vendor errors set `retryable: false`. Adapters that
-  // don't carry classification can omit the field; consumers MUST
-  // treat `undefined` as the conservative `false`.
-  retryable: z.boolean().optional(),
-  // Optional `connection_required` discriminator. Set ONLY when
-  // `code === "connection_required"`; carries the appSlug and required
-  // scopes the UI needs to render a "connect" or "reconnect" affordance.
-  connection: ToolErrorConnectionSchema.optional(),
-});
+export const ToolErrorSchema = z
+  .object({
+    kind: z.literal("tool_error"),
+    code: ToolErrorCodeSchema,
+    toolName: z.string().min(1),
+    message: z.string(),
+    // PR-29 review CODE-MED-5: cap the JSON-encoded cause string at 4096
+    // chars so a downstream consumer (projection rows, model context,
+    // audit) cannot receive an unbounded blob. Adapters that synthesize
+    // structured causes (the Composio wrapped-call / multi-execute
+    // decomposer) self-truncate at the same cap; this enforces the
+    // boundary as a schema invariant.
+    cause: z.string().max(4096).optional(),
+    // Optional retryability hint. When set, the runtime/orchestrator MAY
+    // retry this tool call without further model interaction. Phase 12
+    // (Composio wrapped-call, R6) sets `retryable: true` on rate-limit
+    // (HTTP 429) and 5xx vendor failures; auth failures (401/403) and
+    // most other vendor errors set `retryable: false`. Adapters that
+    // don't carry classification can omit the field; consumers MUST
+    // treat `undefined` as the conservative `false`.
+    retryable: z.boolean().optional(),
+    // Optional `connection_required` discriminator. Set ONLY when
+    // `code === "connection_required"`; carries the appSlug and required
+    // scopes the UI needs to render a "connect" or "reconnect" affordance.
+    connection: ToolErrorConnectionSchema.optional(),
+  })
+  // PR-29 review CODE-MED-4: enforce the docblock-stated invariant
+  // "`connection` is set ONLY when `code === connection_required`" at
+  // the schema level. Without this, an adapter that mistakenly emits
+  // `{ code: "external", connection: {...} }` parses cleanly and the
+  // UI renders a connect card for a vendor failure.
+  .superRefine((value, ctx) => {
+    if (
+      value.connection !== undefined &&
+      value.code !== "connection_required"
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["connection"],
+        message:
+          "ToolError.connection may only be set when code === 'connection_required'",
+      });
+    }
+  });
 
 export type ToolError = z.infer<typeof ToolErrorSchema>;
 
