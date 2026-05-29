@@ -191,3 +191,29 @@ export {
   type AgentHostPushApprovalKeyRequest,
   type AgentHostPushApprovalKeyResponse,
 } from "./agent-host-control.js";
+
+// Legacy tool-descriptor + runtime-location schemas re-homed from
+// `@revsmith/tool-types` per `docs/contracts/deletion-inventory.md` row 20
+// (Phase 16 M1, re-home only). These are protocol/discovery shapes; the legacy
+// tool-types package re-exports them from here until it is deleted in M2.
+export {
+  runtimeLocationSchema,
+  runtimeLocationValues,
+} from "./legacy-tool-runtime-location.js";
+export type {
+  RuntimeLocation,
+  RuntimeLocationPolicy,
+} from "./legacy-tool-runtime-location.js";
+export type {
+  ToolApprovalDescriptor,
+  ToolAvailabilityDescriptor,
+  ToolCapabilityCategory,
+  ToolDescriptor,
+  ToolDisplayDescriptor,
+  ToolIODescriptor,
+  ToolPrivacyClassification,
+  ToolPrivacyDescriptor,
+  ToolResultPolicyDescriptor,
+  ToolResultVisibility,
+  ToolTaskUpdatesDescriptor,
+} from "./legacy-tool-descriptor.js";
