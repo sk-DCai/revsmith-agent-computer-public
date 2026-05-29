@@ -18,6 +18,9 @@
 //     `outcome: "skipped"` with the reason string.
 
 import { z } from "zod";
+// Phase 17 #16: single zod risk source — re-derived from `@revsmith/shared`
+// and pinned to it. Do not re-declare `z.enum(["low", ...])` here.
+import { RiskLevelSchema } from "../approvals/risk-level.js";
 import {
   OutboxKindSchema,
 } from "../projection/event-mappers/family-inputs.js";
@@ -46,7 +49,7 @@ export const OutboundMessageDraftSchema = z
     approvalId: BoundedIdSchema.optional(),
     actionToken: ShortStringSchema.optional(),
     intent: ShortStringSchema.optional(),
-    riskLevel: z.enum(["low", "medium", "high", "critical"]).optional(),
+    riskLevel: RiskLevelSchema.optional(),
   })
   .strict();
 

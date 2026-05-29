@@ -13,11 +13,15 @@
 // the existing pattern in this package.
 
 import { z } from "zod";
+// Phase 17 #16: single zod risk source. `DescriptorRiskSchema` is now an alias
+// of the canonical `RiskLevelSchema` (re-derived from `@revsmith/shared`) so the
+// billing descriptor risk and the shared union cannot drift.
+import { RiskLevelSchema } from "../approvals/risk-level.js";
 
 const BoundedIdSchema = z.string().min(1).max(128);
 const ShortStringSchema = z.string().max(256);
 
-const DescriptorRiskSchema = z.enum(["low", "medium", "high", "critical"]);
+const DescriptorRiskSchema = RiskLevelSchema;
 
 // ---------------------------------------------------------------------------
 // before/after tool-call billing input

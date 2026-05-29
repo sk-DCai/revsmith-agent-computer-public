@@ -16,6 +16,9 @@
 // PHASE_08_WORKING.md and the Risks block in the worker report.
 
 import { z } from "zod";
+// Phase 17 #16: single zod risk source — re-derived from `@revsmith/shared`.
+// Do not re-declare `z.enum(["low", ...])` for risk here.
+import { RiskLevelSchema } from "../../approvals/risk-level.js";
 
 const BoundedIdSchema = z.string().min(1).max(128);
 const BoundedTextSchema = z.string().max(2000);
@@ -286,7 +289,7 @@ export const DeliveryOutboxInputSchema = z
     approvalId: BoundedIdSchema.optional(),
     actionToken: ShortStringSchema.optional(),
     intent: ShortStringSchema.optional(),
-    riskLevel: z.enum(["low", "medium", "high", "critical"]).optional(),
+    riskLevel: RiskLevelSchema.optional(),
     target: DeliveryTargetPayloadSchema.optional(),
   })
   .strict();
