@@ -1,7 +1,8 @@
 // Phase 09 — interrupt formatter (display-safe approval copy).
 //
-// Ported verbatim from
-// `apps/web/src/workflows/_lib/tools/approvalCopy.ts::buildApprovalCopy`.
+// Canonical owner of the §13 approval-card copy templates (the former
+// `apps/web/src/workflows/_lib/tools/approvalCopy.ts::buildApprovalCopy`,
+// which now re-points here as `formatApprovalCopy`).
 // Pure functions only — no Convex / fetch / React / Workflow runtime.
 //
 // String templates mirror `docs/expected-behavior.md` §13 (Copy
