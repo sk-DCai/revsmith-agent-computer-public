@@ -22,8 +22,14 @@
 //   - node_modules/.pnpm/@ai-sdk+provider-utils@4.0.27.../@ai-sdk/provider-utils/
 //     dist/index.d.ts (`Tool<INPUT,OUTPUT>` shape at line 1055)
 
-import { runTool } from "@revsmith/tool-runtime/runner";
-import { buildEmit, type StreamEmitter } from "@revsmith/tool-runtime/stream";
+// Phase 16 M1 (re-home only): the legacy tool runner + stream emitter now live
+// in `./legacy-runtime/` inside agent-harness (moved from `@revsmith/tool-runtime`
+// per `docs/contracts/deletion-inventory.md` row 21). The consumed
+// `@revsmith/tool-types` shapes are re-homed behind `./legacy-runtime/types.ts`,
+// the single agent-harness import surface for them. tool-runtime/tool-types are
+// NOT deleted in M1 — M2 owns their deletion.
+import { runTool } from "./legacy-runtime/runner.js";
+import { buildEmit, type StreamEmitter } from "./legacy-runtime/stream.js";
 import type {
   ApprovalDecision,
   FileOperations,
@@ -33,7 +39,7 @@ import type {
   StreamEvent,
   Tool,
   ToolCtx,
-} from "@revsmith/tool-types";
+} from "./legacy-runtime/types.js";
 
 /**
  * Minimal per-call identity the adapter needs. Mirrors the workflow-side

@@ -317,6 +317,42 @@ export {
   type RuntimeToolStepRequest,
 } from "./tools/runtime-tool-adapter.js";
 
+// Legacy tool runtime — re-homed from `@revsmith/tool-runtime` per
+// `docs/contracts/deletion-inventory.md` row 21 (Phase 16 M1, re-home only).
+// The harness now owns the generic tool runner + stream emitter that the
+// runtime-tool-adapter composes. tool-runtime is NOT deleted in M1 (its
+// `file-mutation-queue` + in-memory helpers still serve `@revsmith/tools-bootstrap`);
+// M2 owns its deletion.
+export { runTool } from "./tools/legacy-runtime/runner.js";
+export {
+  buildEmit,
+  CollectingEmitter,
+  type EmitFn,
+  type StreamEmitter,
+} from "./tools/legacy-runtime/stream.js";
+// Legacy tool-types shapes the adapter + the cloud/desktop registries consume,
+// re-homed behind the harness's legacy-runtime surface. `ResultRefStore`,
+// `ResultRef`, and `ToolError` are aliased with a `Legacy` prefix here because
+// the harness already exports its own modern shapes under those bare names
+// (`./vfs/result-ref-types.js`, `./tools/tool-call.js`). The two live
+// registries import the legacy `FileOperations`/`ProcessOperations`/`AnyTool`
+// (no collision) plus `LegacyResultRefStore` from this surface.
+export type {
+  AnyTool,
+  ApprovalDecision,
+  FileOperations,
+  ProcessOperations,
+  ResultRef as LegacyResultRef,
+  ResultRefStore as LegacyResultRefStore,
+  ResultShape as LegacyResultShape,
+  Risk as LegacyRisk,
+  StreamEvent as LegacyStreamEvent,
+  Tool as LegacyTool,
+  ToolCtx as LegacyToolCtx,
+  ToolError as LegacyToolError,
+  ToolFamily as LegacyToolFamily,
+} from "./tools/legacy-runtime/types.js";
+
 // VFS
 export {
   createCompositeBackend,

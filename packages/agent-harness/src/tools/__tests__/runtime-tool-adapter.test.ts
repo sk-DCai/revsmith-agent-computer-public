@@ -10,6 +10,9 @@
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+// in-memory file ops stay sourced from `@revsmith/tool-runtime` (value import on
+// an edge agent-harness already owns; tool-runtime is NOT deleted in M1). The
+// consumed types come from the re-homed agent-harness surface (Phase 16 M1).
 import { createInMemoryFileOperations } from "@revsmith/tool-runtime";
 import type {
   FileOperations,
@@ -17,7 +20,7 @@ import type {
   Tool,
   ToolFamily,
   Risk,
-} from "@revsmith/tool-types";
+} from "../legacy-runtime/types.js";
 import {
   adaptRuntimeTool,
   type RuntimeToolAdapterContext,
