@@ -109,6 +109,11 @@ export {
 // Stream
 export { adaptAiSdkUiChunk } from "./stream/ai-sdk-stream.js";
 export {
+  type LiveProjectionFlushReason,
+  type LiveUiProjectionOptions,
+  projectLiveUiMessageStream,
+} from "./stream/live-ui-projection.js";
+export {
   type RunHandle,
   type ResumeStreamArgs,
   type StreamResumeCursor,
