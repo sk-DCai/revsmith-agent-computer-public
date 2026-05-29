@@ -1,15 +1,13 @@
-// Tests for the re-homed legacy tool runner (Phase 16 M1).
+// Tests for the re-homed legacy tool runner (Phase 16 M1; M2-c inlined deps).
 //
 // Ported from `packages/tool-runtime/src/runner.test.ts` (node:test) to vitest,
-// the harness test runner. The in-memory file ops come from
-// `@revsmith/tool-runtime` (a value import on an edge agent-harness already
-// owns; tool-runtime is NOT deleted in M1, so importing its in-memory test
-// helper here is fine). M2 deletes the old tool-runtime runner + its node:test
-// copy of this file.
+// the harness test runner. M2-c deleted `@revsmith/tool-runtime`; the in-memory
+// file ops the `ToolCtx` needs are now the agent-harness-local
+// `./in-memory-file-ops.js` (inlined from the deleted package).
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { createInMemoryFileOperations } from "@revsmith/tool-runtime";
+import { createInMemoryFileOperations } from "./in-memory-file-ops.js";
 import { err, ok, type ResultShape, type Tool, type ToolCtx } from "./types.js";
 import { runTool } from "./runner.js";
 import { CollectingEmitter, buildEmit } from "./stream.js";

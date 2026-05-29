@@ -10,10 +10,10 @@
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-// in-memory file ops stay sourced from `@revsmith/tool-runtime` (value import on
-// an edge agent-harness already owns; tool-runtime is NOT deleted in M1). The
-// consumed types come from the re-homed agent-harness surface (Phase 16 M1).
-import { createInMemoryFileOperations } from "@revsmith/tool-runtime";
+// M2-c deleted `@revsmith/tool-runtime`; the in-memory file ops are now the
+// agent-harness-local helper inlined from the deleted package. Consumed types
+// come from the re-homed agent-harness legacy-runtime surface (Phase 16 M1).
+import { createInMemoryFileOperations } from "../legacy-runtime/in-memory-file-ops.js";
 import type {
   FileOperations,
   ResultShape,

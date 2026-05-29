@@ -16,18 +16,18 @@
   },
   "dependencies": {
     "@revsmith/shared": "workspace:*",
-    "@revsmith/tool-runtime": "workspace:*",
-    "@revsmith/tool-types": "workspace:*",
     "@workflow/ai": "^4.1.2",
     "ai": "6.0.188",
     "better-sqlite3": "^12.10.0",
     "neverthrow": "^8",
+    "picomatch": "4.0.2",
     "workflow": "^4.2.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "24.12.4",
+    "@types/picomatch": "4.0.0",
     "@workflow/vitest": "4.0.5",
     "typescript": "5",
     "vitest": "^4.1.2"
