@@ -15,9 +15,6 @@
     { "path": "./packages/channels" },
     { "path": "./packages/convex" },
     { "path": "./packages/shared" },
-    { "path": "./packages/tool-runtime" },
-    { "path": "./packages/tool-types" },
-    { "path": "./packages/tools-bootstrap" },
     { "path": "./packages/ui" }
   ]
 }
