@@ -15,6 +15,7 @@
     "test:workflow": "vitest run --config vitest.workflow.config.ts"
   },
   "dependencies": {
+    "@revsmith/shared": "workspace:*",
     "@revsmith/tool-runtime": "workspace:*",
     "@revsmith/tool-types": "workspace:*",
     "@workflow/ai": "^4.1.2",

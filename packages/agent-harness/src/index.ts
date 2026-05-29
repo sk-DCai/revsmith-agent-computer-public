@@ -405,6 +405,29 @@ export {
   type ResultRefStore,
 } from "./vfs/result-ref-types.js";
 
+// Result refs — package-owned read surface (Phase 16 Owner 1). The HMAC-signed
+// local-file capability dispatcher + read parser, re-homed off
+// `apps/web/src/workflows/_lib/tools/localFile.ts` so the surviving result-refs
+// route stops importing `_lib`. Runtime-neutral: the caller injects the
+// HMAC `convexCallImpl`; no `workflow`/Electron/Next/app imports.
+export {
+  LOCAL_FILE_CAPABILITY_KIND,
+  type LocalFileBridgeDispatch,
+  type LocalFileCapabilityContext,
+  type LocalFileCapabilityDispatcher,
+  type LocalFileCapabilityDispatcherOptions,
+  createLocalFileCapabilityDispatcher,
+  type WorkflowConvexCall,
+} from "./result-refs/local-file-capability-dispatcher.js";
+export {
+  type LocalFileReadResult,
+  type LocalFileStatResult,
+  makeCodedError,
+  parseLocalFileReadResult,
+  requireRecord,
+  requireString,
+} from "./result-refs/local-file-read.js";
+
 // Local State
 export {
   type LocalStatePort,
