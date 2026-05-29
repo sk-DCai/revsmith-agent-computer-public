@@ -11,9 +11,10 @@
 // `.dependency-cruiser.cjs`), so this module imports nothing but `zod` and
 // stays self-contained.
 //
-// The legacy `@revsmith/tool-types` package re-exports these symbols from here
-// (thin forwarding shim) so its remaining internal consumers see one source of
-// truth until tool-types is deleted in M2.
+// These symbols were the single source of truth that the legacy
+// `@revsmith/tool-types` package re-exported (thin forwarding shim) before that
+// package was deleted in Phase 16 M2-c. capability-protocol is now their only
+// home.
 
 import { z } from "zod";
 

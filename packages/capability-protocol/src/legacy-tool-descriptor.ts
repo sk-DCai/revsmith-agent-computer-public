@@ -11,8 +11,9 @@
 // `.dependency-cruiser.cjs`), so the small primitive unions this descriptor
 // references (`ToolFamily`, `Risk`, `NeedsApproval["kind"]`) are inlined here
 // instead of imported from tool-types. The legacy `@revsmith/tool-types`
-// package re-exports these descriptor symbols from here (thin forwarding shim)
-// so there is one source of truth until tool-types is deleted in M2.
+// package re-exported these descriptor symbols from here (thin forwarding shim)
+// before that package was deleted in Phase 16 M2-c; capability-protocol is now
+// their only home.
 
 import type { RuntimeLocationPolicy } from "./legacy-tool-runtime-location.js";
 

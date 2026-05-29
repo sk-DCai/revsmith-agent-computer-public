@@ -15,7 +15,6 @@
   "dependencies": {
     "@revsmith/agent-harness": "workspace:*",
     "@revsmith/convex": "workspace:*",
-    "@revsmith/shared": "workspace:*",
     "ai": "6.0.188",
     "neverthrow": "^8",
     "zod": "4.3.6"
