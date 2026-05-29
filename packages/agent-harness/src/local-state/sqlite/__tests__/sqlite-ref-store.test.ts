@@ -172,6 +172,107 @@ describe("createSqliteRefStore - not_found", () => {
       expect(p.error.code).toBe("not_found");
     }
   });
+
+  it("getMetadata on missing refId returns tool_error not_found", async () => {
+    const refStore = createSqliteRefStore({ store });
+    const m = await refStore.getMetadata("does-not-exist");
+    expect(m.isErr()).toBe(true);
+    if (m.isErr() && m.error.kind === "tool_error") {
+      expect(m.error.toolName).toBe("result_ref_store");
+      expect(m.error.code).toBe("not_found");
+    }
+  });
+});
+
+describe("createSqliteRefStore - getMetadata (R-C5-1 per-run authz)", () => {
+  it("returns the owning agentRunId and shape without touching the body", async () => {
+    const refStore = createSqliteRefStore({ store });
+    const created = await refStore.create({
+      kind: "local_state",
+      contentType: "application/json",
+      bytes: '{"k":"v"}',
+      previewText: '{"k":"v"}',
+      previewKind: "struct",
+      agentRunId: RUN_ID,
+    });
+    if (!created.isOk()) throw new Error("create failed");
+    const meta = await refStore.getMetadata(created.value.refId);
+    expect(meta.isOk()).toBe(true);
+    if (meta.isOk()) {
+      expect(meta.value.agentRunId).toBe(RUN_ID);
+      expect(meta.value.mediaType).toBe("application/json");
+      expect(meta.value.byteSize).toBe(
+        new TextEncoder().encode('{"k":"v"}').byteLength,
+      );
+      expect(meta.value.previewKind).toBe("struct");
+      expect(meta.value.promotionState).toBe("local_only");
+    }
+  });
+
+  it("distinguishes refs owned by different runs", async () => {
+    const refStore = createSqliteRefStore({ store });
+    const otherRunId = AgentRunIdSchema.parse("run_ref_b");
+    const mine = await refStore.create({
+      kind: "local_state",
+      bytes: "mine",
+      agentRunId: RUN_ID,
+    });
+    const theirs = await refStore.create({
+      kind: "local_state",
+      bytes: "theirs",
+      agentRunId: otherRunId,
+    });
+    if (!mine.isOk() || !theirs.isOk()) throw new Error("create failed");
+    const myMeta = await refStore.getMetadata(mine.value.refId);
+    const theirMeta = await refStore.getMetadata(theirs.value.refId);
+    expect(myMeta.isOk() && myMeta.value.agentRunId).toBe(RUN_ID);
+    expect(theirMeta.isOk() && theirMeta.value.agentRunId).toBe(otherRunId);
+  });
+
+  it("still returns ownership metadata after the local body is deleted", async () => {
+    // Ownership is a property of the ref, independent of whether the local
+    // body still exists. A promoted/tombstoned ref must still resolve its
+    // owning run so the authz check is decidable even when read() would 404.
+    const refStore = createSqliteRefStore({ store });
+    const created = await refStore.create({
+      kind: "local_state",
+      bytes: "payload",
+      agentRunId: RUN_ID,
+    });
+    if (!created.isOk()) throw new Error("create failed");
+    const { refId } = created.value;
+
+    const del = await refStore.deleteLocalBody(refId);
+    expect(del.isOk()).toBe(true);
+
+    // read() now 404s (body gone) but getMetadata() still resolves the owner.
+    const read = await refStore.read(refId);
+    expect(read.isErr()).toBe(true);
+    const meta = await refStore.getMetadata(refId);
+    expect(meta.isOk()).toBe(true);
+    if (meta.isOk()) {
+      expect(meta.value.agentRunId).toBe(RUN_ID);
+    }
+  });
+
+  it("reflects promotion_state after promote()", async () => {
+    const refStore = createSqliteRefStore({ store });
+    const created = await refStore.create({
+      kind: "local_state",
+      bytes: "x",
+      agentRunId: RUN_ID,
+    });
+    if (!created.isOk()) throw new Error("create failed");
+    await refStore.promote(created.value.refId, {
+      kind: "convex_storage",
+      storageId: "s_new",
+    });
+    const meta = await refStore.getMetadata(created.value.refId);
+    expect(meta.isOk()).toBe(true);
+    if (meta.isOk()) {
+      expect(meta.value.promotionState).toBe("promoted");
+    }
+  });
 });
 
 describe("createSqliteRefStore - deleteLocalBody", () => {

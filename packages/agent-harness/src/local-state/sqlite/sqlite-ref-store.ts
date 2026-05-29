@@ -26,13 +26,16 @@ import { type Result, err, ok } from "neverthrow";
 import type { HarnessError } from "../../runtime/errors.js";
 import {
   type ResultRefCreateArgs,
+  type ResultRefMetadataOutput,
   type ResultRefPreviewKind,
   ResultRefPreviewKindSchema,
   type ResultRefPreviewOutput,
+  ResultRefPromotionStateSchema,
   type ResultRefReadOutput,
   type ResultRefStorage,
   type ResultRefStore,
 } from "../../vfs/result-ref-types.js";
+import { AgentRunIdSchema } from "../../runtime/run-config.js";
 import type { BodyEncryptionAdapter } from "../encryption.js";
 import { toStorageHarnessError } from "./errors.js";
 import type { SqliteStore, SqliteTx } from "./sqlite-store.js";
@@ -50,6 +53,14 @@ interface ResultRefBodyRow {
 interface ResultRefPreviewRow {
   readonly preview_text: string | null;
   readonly preview_kind: string;
+}
+
+interface ResultRefMetadataRow {
+  readonly agent_run_id: string;
+  readonly media_type: string | null;
+  readonly byte_size: number | null;
+  readonly preview_kind: string;
+  readonly promotion_state: string;
 }
 
 interface ResultRefExistsRow {
@@ -118,6 +129,16 @@ const SELECT_BODY_SQL =
 const SELECT_PREVIEW_SQL =
   "SELECT preview_text, preview_kind FROM result_refs WHERE ref_id = ?";
 
+// Metadata-only read for per-run authorization (R-C5-1). Selects from the
+// `result_refs` metadata row ONLY — never touches `result_ref_bodies` — so the
+// body bytes never leave disk when the caller is denied. A promoted ref whose
+// local body has been deleted still has a metadata row, so this lookup
+// deliberately does NOT filter on `local_body_deleted_at`: ownership is a
+// property of the ref, independent of whether the local body still exists.
+const SELECT_METADATA_SQL =
+  "SELECT agent_run_id, media_type, byte_size, preview_kind, promotion_state " +
+  "FROM result_refs WHERE ref_id = ?";
+
 const SELECT_REF_EXISTS_SQL =
   "SELECT ref_id FROM result_refs WHERE ref_id = ?";
 
@@ -167,6 +188,9 @@ export function createSqliteRefStore(
   );
   const selectPreviewStmt = store.prepare<[string], ResultRefPreviewRow>(
     SELECT_PREVIEW_SQL,
+  );
+  const selectMetadataStmt = store.prepare<[string], ResultRefMetadataRow>(
+    SELECT_METADATA_SQL,
   );
   const selectRefExistsStmt = store.prepare<[string], ResultRefExistsRow>(
     SELECT_REF_EXISTS_SQL,
@@ -251,6 +275,70 @@ export function createSqliteRefStore(
     }
 
     return ok({ refId });
+  }
+
+  async function getMetadata(
+    refId: string,
+  ): Promise<Result<ResultRefMetadataOutput, HarnessError>> {
+    let row: ResultRefMetadataRow | undefined;
+    try {
+      row = selectMetadataStmt.get(refId);
+    } catch (caught) {
+      return err(
+        toStorageHarnessError(caught, { op: "result_ref_store.getMetadata" }),
+      );
+    }
+    if (row === undefined) return err(notFound(refId));
+
+    // R9: validate the cross-boundary values. `agent_run_id` is the value the
+    // per-run authorization check (R-C5-1) compares against, so a corrupt or
+    // empty stored value must surface as a typed error rather than a string
+    // that silently fails the `!==` comparison.
+    const parsedRunId = AgentRunIdSchema.safeParse(row.agent_run_id);
+    if (!parsedRunId.success) {
+      const first = parsedRunId.error.issues[0];
+      return err({
+        kind: "validation_error",
+        path: ["agentRunId"],
+        message: first
+          ? `invalid agent_run_id: ${first.message}`
+          : "invalid agent_run_id",
+      });
+    }
+
+    const parsedKind = ResultRefPreviewKindSchema.safeParse(row.preview_kind);
+    if (!parsedKind.success) {
+      const first = parsedKind.error.issues[0];
+      return err({
+        kind: "validation_error",
+        path: ["previewKind"],
+        message: first
+          ? `invalid preview_kind: ${first.message}`
+          : "invalid preview_kind",
+      });
+    }
+
+    const parsedPromotion = ResultRefPromotionStateSchema.safeParse(
+      row.promotion_state,
+    );
+    if (!parsedPromotion.success) {
+      const first = parsedPromotion.error.issues[0];
+      return err({
+        kind: "validation_error",
+        path: ["promotionState"],
+        message: first
+          ? `invalid promotion_state: ${first.message}`
+          : "invalid promotion_state",
+      });
+    }
+
+    return ok({
+      agentRunId: parsedRunId.data,
+      ...(row.media_type === null ? {} : { mediaType: row.media_type }),
+      ...(row.byte_size === null ? {} : { byteSize: row.byte_size }),
+      previewKind: parsedKind.data,
+      promotionState: parsedPromotion.data,
+    });
   }
 
   async function read(
@@ -371,5 +459,5 @@ export function createSqliteRefStore(
     });
   }
 
-  return { create, read, promote, deleteLocalBody, preview };
+  return { create, getMetadata, read, promote, deleteLocalBody, preview };
 }

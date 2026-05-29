@@ -248,4 +248,79 @@ describe("createInMemoryResultRefStore", () => {
       expect(promoted.value.storage.kind).toBe("convex_storage");
     }
   });
+
+  it("getMetadata returns the owning agentRunId and shape without the body", async () => {
+    const store = createInMemoryResultRefStore();
+    const created = await store.create({
+      kind: "local_state",
+      contentType: "application/json",
+      bytes: '{"k":"v"}',
+      previewText: '{"k":"v"}',
+      previewKind: "struct",
+      agentRunId: RUN_ID,
+    });
+    expect(created.isOk()).toBe(true);
+    if (!created.isOk()) return;
+    const meta = await store.getMetadata(created.value.refId);
+    expect(meta.isOk()).toBe(true);
+    if (meta.isOk()) {
+      expect(meta.value.agentRunId).toBe(RUN_ID);
+      expect(meta.value.mediaType).toBe("application/json");
+      expect(meta.value.byteSize).toBe(
+        new TextEncoder().encode('{"k":"v"}').byteLength,
+      );
+      expect(meta.value.previewKind).toBe("struct");
+      expect(meta.value.promotionState).toBe("local_only");
+      // The metadata output must not carry body bytes.
+      expect("bytes" in meta.value).toBe(false);
+    }
+  });
+
+  it("getMetadata reflects promotion_state after promote()", async () => {
+    const store = createInMemoryResultRefStore();
+    const created = await store.create({
+      kind: "local_state",
+      bytes: "x",
+      agentRunId: RUN_ID,
+    });
+    if (!created.isOk()) throw new Error("create failed");
+    await store.promote(created.value.refId, {
+      kind: "convex_storage",
+      storageId: "s_new",
+    });
+    const meta = await store.getMetadata(created.value.refId);
+    expect(meta.isOk()).toBe(true);
+    if (meta.isOk()) {
+      expect(meta.value.promotionState).toBe("promoted");
+    }
+  });
+
+  it("getMetadata distinguishes refs owned by different runs", async () => {
+    const store = createInMemoryResultRefStore();
+    const otherRunId = AgentRunIdSchema.parse("run_vfs_other");
+    const mine = await store.create({
+      kind: "local_state",
+      bytes: "mine",
+      agentRunId: RUN_ID,
+    });
+    const theirs = await store.create({
+      kind: "local_state",
+      bytes: "theirs",
+      agentRunId: otherRunId,
+    });
+    if (!mine.isOk() || !theirs.isOk()) throw new Error("create failed");
+    const myMeta = await store.getMetadata(mine.value.refId);
+    const theirMeta = await store.getMetadata(theirs.value.refId);
+    expect(myMeta.isOk() && myMeta.value.agentRunId).toBe(RUN_ID);
+    expect(theirMeta.isOk() && theirMeta.value.agentRunId).toBe(otherRunId);
+  });
+
+  it("getMetadata returns tool_error not_found for unknown ref", async () => {
+    const store = createInMemoryResultRefStore();
+    const r = await store.getMetadata("does-not-exist");
+    expect(r.isErr()).toBe(true);
+    if (r.isErr() && r.error.kind === "tool_error") {
+      expect(r.error.code).toBe("not_found");
+    }
+  });
 });

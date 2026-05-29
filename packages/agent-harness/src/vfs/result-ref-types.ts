@@ -51,6 +51,10 @@ export const ResultRefRedactionStatusSchema = z.enum([
 
 export const ResultRefPromotionStateSchema = z.enum(["local_only", "promoted"]);
 
+export type ResultRefPromotionState = z.infer<
+  typeof ResultRefPromotionStateSchema
+>;
+
 const ResultRefProvenanceSchema = z.object({
   toolName: z.string().min(1).max(128).optional(),
   createdAt: z.string().datetime(),
@@ -90,10 +94,36 @@ export interface ResultRefPreviewOutput {
   readonly previewKind: ResultRefPreviewKind;
 }
 
+/**
+ * Metadata-only view of a result ref. Returns the ref's provenance and shape
+ * WITHOUT reading the (potentially encrypted, potentially large) body bytes.
+ *
+ * Exists so a caller can perform per-run authorization (R-C5-1) — comparing
+ * `agentRunId` against the requesting run — BEFORE deciding whether to read the
+ * body. The body must never leave disk on a denied request, so this lookup is
+ * deliberately body-free.
+ */
+export interface ResultRefMetadataOutput {
+  readonly agentRunId: AgentRunId;
+  readonly mediaType?: string;
+  readonly byteSize?: number;
+  readonly previewKind: ResultRefPreviewKind;
+  readonly promotionState: ResultRefPromotionState;
+}
+
 export interface ResultRefStore {
   create(
     args: ResultRefCreateArgs,
   ): Promise<Result<{ refId: string }, HarnessError>>;
+  /**
+   * Metadata-only lookup. Returns the owning `agentRunId` and ref shape
+   * without touching the body bytes — used for per-run authorization (R-C5-1)
+   * before a `read()`. Returns `not_found` (matching `read()`) for an unknown
+   * or tombstoned ref.
+   */
+  getMetadata(
+    refId: string,
+  ): Promise<Result<ResultRefMetadataOutput, HarnessError>>;
   read(
     refId: string,
   ): Promise<Result<ResultRefReadOutput, HarnessError>>;
@@ -110,11 +140,13 @@ export interface ResultRefStore {
 }
 
 interface InMemoryRefRecord {
+  readonly agentRunId: AgentRunId;
   readonly bytes: Uint8Array;
   readonly mediaType?: string;
   readonly previewText?: string;
   readonly previewKind: ResultRefPreviewKind;
   storage: ResultRefStorage;
+  promotionState: ResultRefPromotionState;
 }
 
 function toBytes(value: string | Uint8Array): Uint8Array {
@@ -159,14 +191,38 @@ export function createInMemoryResultRefStore(): ResultRefStore {
       const refId = crypto.randomUUID();
       const bytes = toBytes(args.bytes);
       const record: InMemoryRefRecord = {
+        agentRunId: args.agentRunId,
         bytes,
         mediaType: args.contentType,
         previewText: args.previewText,
         previewKind: args.previewKind ?? "text",
         storage: buildInitialStorage(args.kind, refId),
+        promotionState: "local_only",
       };
       byId.set(refId, record);
       return ok({ refId });
+    },
+    async getMetadata(
+      refId: string,
+    ): Promise<Result<ResultRefMetadataOutput, HarnessError>> {
+      const record = byId.get(refId);
+      if (record === undefined) {
+        return err({
+          kind: "tool_error",
+          toolName: "result_ref_store",
+          code: "not_found",
+          message: `result ref not found: ${refId}`,
+        });
+      }
+      return ok({
+        agentRunId: record.agentRunId,
+        ...(record.mediaType === undefined
+          ? {}
+          : { mediaType: record.mediaType }),
+        byteSize: record.bytes.byteLength,
+        previewKind: record.previewKind,
+        promotionState: record.promotionState,
+      });
     },
     async read(
       refId: string,
@@ -203,6 +259,7 @@ export function createInMemoryResultRefStore(): ResultRefStore {
         });
       }
       record.storage = target;
+      record.promotionState = "promoted";
       return ok({ refId, storage: target });
     },
     async deleteLocalBody(refId: string): Promise<Result<void, HarnessError>> {
