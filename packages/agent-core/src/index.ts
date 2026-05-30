@@ -100,6 +100,20 @@ export {
   type RunRecallResult,
 } from "./memory/retrieval/run-recall.js";
 
+// P5 — local-first desktop recall: fuse the harness's local FTS5 + sqlite-vec
+// streams with the SAME P4 RRF fuser, behind the shared `RecallPort` seam.
+export {
+  fuseLocalStreams,
+  type FuseLocalStreamsInput,
+  type LocalCandidateSignals,
+} from "./memory/retrieval/fuse-local-streams.js";
+export {
+  createLocalRecallPort,
+  type CreateLocalRecallPortOptions,
+  type LocalRecallStreams,
+  type RunLocalStreams,
+} from "./memory/retrieval/local-recall-port.js";
+
 export { err, ok, type Result } from "./shared/result.js";
 
 export {

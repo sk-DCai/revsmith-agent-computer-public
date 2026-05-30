@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 3;
+export const LOCAL_STATE_SCHEMA_VERSION = 4;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -216,6 +216,86 @@ CREATE TABLE sync_cursors (
 );
 `;
 
+// P5 (memory sync mirror): SQLite mirror tables for the active org+employee's
+// memory — a base row table, an FTS5 lexical index, and a sqlite-vec vector
+// index — so desktop recall is local-first and offline-capable (contract §5;
+// memory-and-tasks.md "Recall execution"). Memory is a MUTABLE synced entity on
+// the same delta path as tasks/approvals/schedules (`rev` + `deleted_at`), plus
+// the embedding lifecycle + facet columns recall needs.
+//
+// The three tables are kept consistent by EXPLICIT writes in `applyMemoryRow`
+// (all three in one transaction), NOT triggers, so the apply is unit-testable
+// (P5 doc Risk 2b). A `memory_vec` row exists ONLY when `embedding_status =
+// 'ready'` and a vector is present; a tombstone removes from all three.
+//
+// Kept byte-identical to the CREATE statements in `0004_memory_mirror.sql`
+// (same convention v1/v2/v3 follow — the package ships TS source, not bundled
+// .sql). The `vec0`/`fts5` virtual tables require sqlite-vec + an FTS5-compiled
+// SQLite build loaded BEFORE this migration runs (see createSqliteStore).
+const MEMORY_MIRROR_SCHEMA_SQL = `
+CREATE TABLE memory_items (
+  memory_id         TEXT PRIMARY KEY,      -- Convex Id after sync, or local uuid pre-sync
+  org_id            TEXT    NOT NULL,
+  employee_id       TEXT    NOT NULL,      -- AI-employee retrieval axis (with org_id)
+  workspace_id      TEXT,                  -- facet (slug string, nullable)
+  channel           TEXT,                  -- facet (nullable / explicit per facet rules)
+  type              TEXT    NOT NULL,      -- fact | preference | procedure | rule | context
+  category          TEXT,                  -- business | preferences | people (user grouping)
+  content           TEXT    NOT NULL,
+  variants_json     TEXT,                  -- JSON array of alternate phrasings (FTS5 indexed)
+  confidence        REAL    NOT NULL,
+  pinned_by_user    INTEGER NOT NULL DEFAULT 0,
+  superseded_at     TEXT,                  -- ISO ms-string; non-null = superseded (filtered out)
+  embedding_status  TEXT,                  -- pending | ready | failed
+  embedding_version INTEGER,
+  rev               INTEGER,               -- server-assigned monotonic rev; NULL = local unsynced edit
+  deleted_at        INTEGER,               -- tombstone (server ms); NULL = live row
+  updated_at        TEXT    NOT NULL,
+  last_confirmed_at TEXT,
+  payload_json      TEXT    NOT NULL,      -- full renderable product slice for the memory tab
+  request_id        TEXT                   -- local-origin echo-dedupe key; NULL for cloud-origin
+);
+CREATE INDEX idx_memory_emp_active ON memory_items(employee_id, deleted_at, updated_at);
+CREATE UNIQUE INDEX idx_memory_emp_request ON memory_items(employee_id, request_id)
+  WHERE request_id IS NOT NULL;
+
+CREATE VIRTUAL TABLE memory_fts USING fts5(
+  content, variants, content='memory_items', content_rowid='rowid'
+);
+`;
+
+// The `memory_vec` vec0 virtual table is created SEPARATELY (not in the v4
+// migration body) by `ensureMemoryVecTable`, gated on the sqlite-vec extension
+// actually loading. This keeps the always-run migration (the FTS5 lexical floor
+// + base rows) from failing the whole DB open on a platform where the native
+// extension is missing (P5 doc: "if sqlite-vec cannot load, gate the vector
+// path — the FTS5 path + apply-transaction MUST be real"). The statement is
+// `IF NOT EXISTS` so it is idempotent across reopens.
+const MEMORY_VEC_TABLE_SQL = `
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
+  memory_id TEXT PRIMARY KEY, embedding float[1536]
+);
+`;
+
+/**
+ * Create the `memory_vec` vec0 table when (and only when) the sqlite-vec
+ * extension is loaded. Idempotent. Returns whether the table now exists (true
+ * when the extension loaded and the create succeeded; false when the extension
+ * is unavailable — recall then degrades to the FTS5 lexical floor only).
+ *
+ * Call this AFTER `runMigrations` on every open (the base v4 tables come from
+ * the migration; this completes the trio when vectors are available).
+ */
+export function ensureMemoryVecTable(store: SqliteStore): boolean {
+  if (!store.vectorExtensionLoaded()) return false;
+  try {
+    store.exec(MEMORY_VEC_TABLE_SQL);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
@@ -227,6 +307,7 @@ export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
   { version: 3, name: "sync_mirror", sql: SYNC_MIRROR_SCHEMA_SQL },
+  { version: 4, name: "memory_mirror", sql: MEMORY_MIRROR_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

@@ -18,6 +18,11 @@ export const ProjectionItemKindSchema = z.enum([
   "task_or_project",
   "audit_event",
   "delivery_outbox",
+  // P5 — desktop-origin memory edits project SQLite-first → outbox → Convex
+  // (memory-and-tasks.md "Projection families": memory gets its OWN family — do
+  // NOT overload `task_or_project`). The Convex side assigns `rev` (the P3
+  // helper); the memory then syncs back down via the delta pull.
+  "memory_mutation",
 ]);
 
 export type ProjectionItemKind = z.infer<typeof ProjectionItemKindSchema>;

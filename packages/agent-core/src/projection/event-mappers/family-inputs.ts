@@ -328,3 +328,72 @@ export const DeliveryOutboxInputSchema = z
   .strict();
 
 export type DeliveryOutboxInput = z.infer<typeof DeliveryOutboxInputSchema>;
+
+// ---------------------------------------------------------------------------
+// memory_mutation (P5 — desktop-origin memory edits)
+// ---------------------------------------------------------------------------
+//
+// Memory gets its OWN projection family (memory-and-tasks.md "Projection
+// families": do NOT overload `task_or_project`). A desktop-origin memory edit
+// is written SQLite-first then projected to Convex via the outbox; the Convex
+// internal memory mutation assigns the server `rev` (the P3 helper), and the
+// row then syncs back DOWN into the SQLite mirror on the next delta pull.
+//
+// This is a DIRECT-payload family (like the promoted-task draft): the harness
+// enqueues a fully-formed memory mutation payload, NOT an agent-run event to be
+// mapped. The op set is the full memory lifecycle so local-first edits can do
+// everything the cloud path can.
+
+const MemoryModalitySchema = z.enum([
+  "fact",
+  "decision",
+  "hypothesis",
+  "preference",
+  "question",
+  "opinion",
+]);
+
+const MemoryTypeFieldSchema = z.enum([
+  "fact",
+  "preference",
+  "procedure",
+  "rule",
+  "context",
+]);
+
+const MemoryWrittenBySchema = z.enum(["user", "agent"]);
+
+export const MemoryMutationOpSchema = z.enum([
+  "create",
+  "update",
+  "supersede",
+  "pin",
+  "unpin",
+  "confirm",
+  "delete",
+]);
+
+export type MemoryMutationOp = z.infer<typeof MemoryMutationOpSchema>;
+
+export const MemoryMutationInputSchema = z
+  .object({
+    op: MemoryMutationOpSchema,
+    orgId: BoundedIdSchema,
+    employeeId: BoundedIdSchema,
+    writtenBy: MemoryWrittenBySchema,
+    // Present for every op except `create` (the row does not exist yet). The
+    // value is the desktop-local memory id; the Convex mutation maps it to its
+    // own `Id<"memoryItems">` (the echo reconciles on the rev-bearing pull-back).
+    memoryId: BoundedIdSchema.optional(),
+    // create / update / supersede payload fields.
+    type: MemoryTypeFieldSchema.optional(),
+    modality: MemoryModalitySchema.optional(),
+    content: BoundedTextSchema.optional(),
+    newContent: BoundedTextSchema.optional(),
+    entity: ShortStringSchema.optional(),
+    sourceConversationId: BoundedIdSchema.optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
+
+export type MemoryMutationInput = z.infer<typeof MemoryMutationInputSchema>;

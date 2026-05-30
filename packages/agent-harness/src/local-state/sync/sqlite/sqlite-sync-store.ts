@@ -40,12 +40,28 @@ import {
   type LocalSyncRow,
   LocalSyncRowSchema,
   type LocalSyncStore,
+  type MemorySyncFields,
   type SetCursorInput,
   type SyncCursorRecord,
   SyncCursorSchema,
   type SyncFamily,
   type UpsertLocalRow,
 } from "../local-sync-store.js";
+import {
+  createMemoryMirror,
+  type MemoryDbRow,
+  type MemoryMirror,
+} from "./memory-mirror.js";
+
+// The single-table families (tasks/approvals/schedules) share the table-driven
+// machinery below. Memory is special — it writes three tables — so it is NOT in
+// `FAMILY_TABLES` and is routed through `createMemoryMirror` instead.
+type SingleTableFamily = Exclude<SyncFamily, "memory">;
+const SINGLE_TABLE_FAMILIES: readonly SingleTableFamily[] = [
+  "task",
+  "approval",
+  "schedule",
+];
 
 // Per-family table + column metadata. The three mirror tables share a shape but
 // differ in the PK column name and the scope column name (conversation vs
@@ -58,7 +74,7 @@ interface FamilyTable {
   readonly extraColumns: readonly string[];
 }
 
-const FAMILY_TABLES: Readonly<Record<SyncFamily, FamilyTable>> = {
+const FAMILY_TABLES: Readonly<Record<SingleTableFamily, FamilyTable>> = {
   task: {
     table: "sync_tasks",
     idColumn: "task_id",
@@ -139,7 +155,7 @@ function payloadBoolInt(
 // denormalised scalar columns (per family). Returns ordered column names and
 // matching values. `status` falls back to "" when absent so NOT NULL holds.
 function extraColumnValues(
-  family: SyncFamily,
+  family: SingleTableFamily,
   payload: Readonly<Record<string, unknown>>,
 ): { columns: readonly string[]; values: readonly (string | number | null)[] } {
   if (family === "task") {
@@ -168,8 +184,53 @@ function extraColumnValues(
   };
 }
 
+// Map a memory base-table row to the common `LocalSyncRow` shape. The
+// `scopeKey` surfaced is the employeeId (the live-row index axis); the FTS5 +
+// vector columns are NOT surfaced here — the canonical render source is
+// `payload_json` (same convention as the other families).
+function parseMemoryRow(
+  row: MemoryDbRow,
+): Result<LocalSyncRow, HarnessError> {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch (caught) {
+    return err({
+      kind: "programmer_error",
+      message: `corrupt memory sync payload_json at ${row.memory_id}: ${
+        caught instanceof Error ? caught.message : String(caught)
+      }`,
+    });
+  }
+  const candidate = {
+    family: "memory",
+    entityId: row.memory_id,
+    scopeKey: row.employee_id,
+    orgId: row.org_id,
+    rev: row.rev,
+    deletedAt: row.deleted_at,
+    requestId: row.request_id,
+    payload,
+    updatedAt: row.updated_at,
+  };
+  const parsed = LocalSyncRowSchema.safeParse(candidate);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    return err({
+      kind: "validation_error",
+      path: first
+        ? first.path.map((p) => (typeof p === "number" ? p : String(p)))
+        : [],
+      message: `corrupt memory sync row at ${row.memory_id}: ${
+        first ? first.message : "invalid row"
+      }`,
+    });
+  }
+  return ok(parsed.data);
+}
+
 function parseRow(
-  family: SyncFamily,
+  family: SingleTableFamily,
   row: SyncDbRow,
 ): Result<LocalSyncRow, HarnessError> {
   let payload: unknown;
@@ -222,8 +283,15 @@ export function createSqliteSyncStore(
   const { store } = options;
   const now = options.now ?? ((): string => new Date().toISOString());
 
-  // Prepared SELECTs per family (read the current local row by id).
-  const selectByIdStmts: Record<SyncFamily, Statement<[string], SyncDbRow>> = {
+  // The memory family mirrors three tables; everything else is single-table.
+  const memoryMirror: MemoryMirror = createMemoryMirror(store);
+  const vectorEnabled = store.vectorExtensionLoaded();
+
+  // Prepared SELECTs per single-table family (read the current local row by id).
+  const selectByIdStmts: Record<
+    SingleTableFamily,
+    Statement<[string], SyncDbRow>
+  > = {
     task: store.prepare<[string], SyncDbRow>(selectByIdSql(FAMILY_TABLES.task)),
     approval: store.prepare<[string], SyncDbRow>(
       selectByIdSql(FAMILY_TABLES.approval),
@@ -233,7 +301,7 @@ export function createSqliteSyncStore(
     ),
   };
   const selectLiveByScopeStmts: Record<
-    SyncFamily,
+    SingleTableFamily,
     Statement<[string], SyncDbRow>
   > = {
     task: store.prepare<[string], SyncDbRow>(
@@ -264,7 +332,7 @@ export function createSqliteSyncStore(
 
   // Build the family-specific upsert statement. Replaces the full row (used when
   // an incoming delta wins, or on a fresh insert).
-  function buildUpsertStmt(family: SyncFamily) {
+  function buildUpsertStmt(family: SingleTableFamily) {
     const meta = FAMILY_TABLES[family];
     const extra = meta.extraColumns;
     const cols = [
@@ -288,7 +356,7 @@ export function createSqliteSyncStore(
         `ON CONFLICT(${meta.idColumn}) DO UPDATE SET ${updates}`,
     );
   }
-  const upsertStmts: Record<SyncFamily, Statement<UpsertBind, unknown>> = {
+  const upsertStmts: Record<SingleTableFamily, Statement<UpsertBind, unknown>> = {
     task: buildUpsertStmt("task"),
     approval: buildUpsertStmt("approval"),
     schedule: buildUpsertStmt("schedule"),
@@ -297,32 +365,35 @@ export function createSqliteSyncStore(
   // Adopt the server rev for an existing local-unsynced echo WITHOUT rewriting
   // the payload (the local edit is the canonical source). Per family.
   type AdoptRevBind = [number, number | null, string, string];
-  function buildAdoptRevStmt(family: SyncFamily) {
+  function buildAdoptRevStmt(family: SingleTableFamily) {
     const meta = FAMILY_TABLES[family];
     return store.prepare<AdoptRevBind, unknown>(
       `UPDATE ${meta.table} SET rev = ?, deleted_at = ?, updated_at = ? WHERE ${meta.idColumn} = ?`,
     );
   }
-  const adoptRevStmts: Record<SyncFamily, Statement<AdoptRevBind, unknown>> = {
+  const adoptRevStmts: Record<
+    SingleTableFamily,
+    Statement<AdoptRevBind, unknown>
+  > = {
     task: buildAdoptRevStmt("task"),
     approval: buildAdoptRevStmt("approval"),
     schedule: buildAdoptRevStmt("schedule"),
   };
 
-  function deleteStmt(family: SyncFamily) {
+  function deleteStmt(family: SingleTableFamily) {
     const meta = FAMILY_TABLES[family];
     return store.prepare<[string], unknown>(
       `DELETE FROM ${meta.table} WHERE ${meta.idColumn} = ?`,
     );
   }
-  const deleteStmts: Record<SyncFamily, Statement<[string], unknown>> = {
+  const deleteStmts: Record<SingleTableFamily, Statement<[string], unknown>> = {
     task: deleteStmt("task"),
     approval: deleteStmt("approval"),
     schedule: deleteStmt("schedule"),
   };
 
   function runUpsert(
-    family: SyncFamily,
+    family: SingleTableFamily,
     row: {
       entityId: string;
       scopeKey: string;
@@ -350,8 +421,93 @@ export function createSqliteSyncStore(
     upsertStmts[family].run(...bind);
   }
 
+  // Resolve the memory fields off an apply/upsert row, throwing if a `memory`
+  // row arrives without them (a programmer error — the pull driver always
+  // attaches them for the memory family).
+  function requireMemoryFields(
+    row: { entityId: string; memory?: MemorySyncFields },
+  ): MemorySyncFields {
+    if (row.memory === undefined) {
+      throw new Error(
+        `memory delta row ${row.entityId} is missing memory fields`,
+      );
+    }
+    return row.memory;
+  }
+
+  // Memory apply — identical rev/echo/tombstone DECISION logic to applyOneRow,
+  // but each write touches three tables via `memoryMirror`. Kept structurally
+  // parallel so the LOCKED apply rule (contract §5) is enforced the same way for
+  // every mutable family.
+  function applyMemoryOneRow(
+    incoming: ApplyDeltaRow,
+    timestamp: string,
+  ): ApplyOutcome {
+    const memory = requireMemoryFields(incoming);
+    const existing: MemoryDbRow | undefined = memoryMirror.selectById(
+      incoming.entityId,
+    );
+
+    // 1. No local row.
+    if (existing === undefined) {
+      if (incoming.deletedAt !== null) return "ignored_stale";
+      memoryMirror.upsert({
+        memoryId: incoming.entityId,
+        orgId: incoming.orgId,
+        rev: incoming.rev,
+        deletedAt: incoming.deletedAt,
+        requestId: incoming.requestId,
+        updatedAt: timestamp,
+        payload: incoming.payload,
+        memory,
+        vectorEnabled,
+      });
+      return "inserted";
+    }
+
+    // 2. Local row with NO rev (a local unsynced edit).
+    if (existing.rev === null) {
+      if (
+        incoming.requestId !== null &&
+        existing.request_id === incoming.requestId
+      ) {
+        // Echo: adopt the server rev, keep the LOCAL row (content/vector/fts).
+        memoryMirror.adoptRev(
+          incoming.entityId,
+          incoming.rev,
+          incoming.deletedAt,
+          timestamp,
+        );
+        return "adopted_echo";
+      }
+      // A different unsynced local edit — do NOT clobber unsynced local work.
+      return "ignored_unsynced_local";
+    }
+
+    // 3. Local row WITH a rev — compare.
+    if (incoming.rev > existing.rev) {
+      if (incoming.deletedAt !== null) {
+        memoryMirror.delete(incoming.entityId, vectorEnabled);
+        return "deleted";
+      }
+      memoryMirror.upsert({
+        memoryId: incoming.entityId,
+        orgId: incoming.orgId,
+        rev: incoming.rev,
+        deletedAt: incoming.deletedAt,
+        requestId: incoming.requestId ?? existing.request_id,
+        updatedAt: timestamp,
+        payload: incoming.payload,
+        memory,
+        vectorEnabled,
+      });
+      return "updated";
+    }
+    return "ignored_stale";
+  }
+
   function applyOneRow(
-    family: SyncFamily,
+    family: SingleTableFamily,
     incoming: ApplyDeltaRow,
     timestamp: string,
   ): ApplyOutcome {
@@ -433,7 +589,11 @@ export function createSqliteSyncStore(
               `applyDelta family mismatch: expected ${family}, got ${row.family} (${row.entityId})`,
             );
           }
-          outcomes.push(applyOneRow(family, row, timestamp));
+          outcomes.push(
+            family === "memory"
+              ? applyMemoryOneRow(row, timestamp)
+              : applyOneRow(family, row, timestamp),
+          );
         }
       });
     } catch (caught) {
@@ -448,16 +608,34 @@ export function createSqliteSyncStore(
     const timestamp = now();
     try {
       // Local write: rev stays NULL (server assigns on accept), no tombstone.
-      runUpsert(row.family, {
-        entityId: row.entityId,
-        scopeKey: row.scopeKey,
-        orgId: row.orgId,
-        rev: null,
-        deletedAt: null,
-        requestId: row.requestId,
-        payload: row.payload,
-        updatedAt: timestamp,
-      });
+      if (row.family === "memory") {
+        const memory = requireMemoryFields(row);
+        // Wrap in a transaction so the three memory tables stay consistent.
+        store.transaction(() => {
+          memoryMirror.upsert({
+            memoryId: row.entityId,
+            orgId: row.orgId,
+            rev: null,
+            deletedAt: null,
+            requestId: row.requestId,
+            updatedAt: timestamp,
+            payload: row.payload,
+            memory,
+            vectorEnabled,
+          });
+        });
+      } else {
+        runUpsert(row.family, {
+          entityId: row.entityId,
+          scopeKey: row.scopeKey,
+          orgId: row.orgId,
+          rev: null,
+          deletedAt: null,
+          requestId: row.requestId,
+          payload: row.payload,
+          updatedAt: timestamp,
+        });
+      }
     } catch (caught) {
       return err(
         toStorageHarnessError(caught, { op: "sync_store.upsertLocal" }),
@@ -470,6 +648,16 @@ export function createSqliteSyncStore(
     family: SyncFamily,
     entityId: string,
   ): Promise<Result<LocalSyncRow | null, HarnessError>> {
+    if (family === "memory") {
+      let row: MemoryDbRow | undefined;
+      try {
+        row = memoryMirror.selectById(entityId);
+      } catch (caught) {
+        return err(toStorageHarnessError(caught, { op: "sync_store.getRow" }));
+      }
+      if (row === undefined) return ok(null);
+      return parseMemoryRow(row);
+    }
     let row: SyncDbRow | undefined;
     try {
       row = selectByIdStmts[family].get(entityId);
@@ -484,6 +672,24 @@ export function createSqliteSyncStore(
     family: SyncFamily,
     scopeKey: string,
   ): Promise<Result<readonly LocalSyncRow[], HarnessError>> {
+    if (family === "memory") {
+      // Memory `scopeKey` is the employeeId (the live-row index is per-employee).
+      let rows: readonly MemoryDbRow[];
+      try {
+        rows = memoryMirror.listLiveByEmployee(scopeKey);
+      } catch (caught) {
+        return err(
+          toStorageHarnessError(caught, { op: "sync_store.listByScope" }),
+        );
+      }
+      const out: LocalSyncRow[] = [];
+      for (const row of rows) {
+        const parsed = parseMemoryRow(row);
+        if (parsed.isErr()) return err(parsed.error);
+        out.push(parsed.value);
+      }
+      return ok(out);
+    }
     let rows: readonly SyncDbRow[];
     try {
       rows = selectLiveByScopeStmts[family].all(scopeKey);

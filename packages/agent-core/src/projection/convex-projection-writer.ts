@@ -57,6 +57,7 @@ import type {
   ArtifactMetadataInput,
   AuditEventInput,
   DeliveryOutboxInput,
+  MemoryMutationInput,
   MessageTimelineInput,
   ResultRefMetadataInput,
   TaskOrProjectInput,
@@ -438,6 +439,105 @@ export function createConvexProjectionWriter(
         },
         requestId: idempotencyKey,
       });
+    },
+
+    // P5 — route a desktop-origin memory edit to the matching internal memory
+    // mutation. The Convex side assigns the server `rev` (P3 helper) and the row
+    // syncs back DOWN via `memory.listDeltaSince`. Each op maps to one internal
+    // mutation; missing required fields produce a terminal `validation` error so
+    // the queue advances (no infinite retry on a malformed op).
+    async writeMemoryMutation(
+      input: MemoryMutationInput,
+      idempotencyKey: IdempotencyKey,
+    ): Promise<Result<void, ProjectionError>> {
+      void idempotencyKey;
+      switch (input.op) {
+        case "create": {
+          if (input.type === undefined || input.modality === undefined || input.content === undefined) {
+            return err({
+              kind: "validation",
+              message: "memory create requires type, modality, and content",
+            });
+          }
+          return safeCall(runMutation, internal.memory.internalCreate, {
+            orgId: input.orgId,
+            employeeId: input.employeeId,
+            type: input.type,
+            content: input.content,
+            modality: input.modality,
+            writtenBy: input.writtenBy,
+            ...(input.entity !== undefined && { entity: input.entity }),
+            ...(input.sourceConversationId !== undefined && {
+              sourceConversationId: input.sourceConversationId,
+            }),
+          });
+        }
+        case "update":
+        case "confirm": {
+          if (input.memoryId === undefined) {
+            return err({
+              kind: "validation",
+              message: `memory ${input.op} requires memoryId`,
+            });
+          }
+          // `confirm` is an update with no content change (bumps lastConfirmedAt
+          // + rev). `update` carries the changed fields.
+          return safeCall(runMutation, internal.memory.internalUpdate, {
+            memoryId: input.memoryId,
+            writtenBy: input.writtenBy,
+            ...(input.content !== undefined && { content: input.content }),
+            ...(input.entity !== undefined && { entity: input.entity }),
+            ...(input.modality !== undefined && { modality: input.modality }),
+            ...(input.isActive !== undefined && { isActive: input.isActive }),
+            ...(input.sourceConversationId !== undefined && {
+              sourceConversationId: input.sourceConversationId,
+            }),
+          });
+        }
+        case "supersede": {
+          if (input.memoryId === undefined || input.newContent === undefined) {
+            return err({
+              kind: "validation",
+              message: "memory supersede requires memoryId and newContent",
+            });
+          }
+          return safeCall(runMutation, internal.memory.internalSupersede, {
+            memoryId: input.memoryId,
+            writtenBy: input.writtenBy,
+            newContent: input.newContent,
+            ...(input.sourceConversationId !== undefined && {
+              sourceConversationId: input.sourceConversationId,
+            }),
+          });
+        }
+        case "pin": {
+          if (input.memoryId === undefined) {
+            return err({ kind: "validation", message: "memory pin requires memoryId" });
+          }
+          return safeCall(runMutation, internal.memory.internalPin, {
+            memoryId: input.memoryId,
+            writtenBy: input.writtenBy,
+          });
+        }
+        case "unpin": {
+          if (input.memoryId === undefined) {
+            return err({ kind: "validation", message: "memory unpin requires memoryId" });
+          }
+          return safeCall(runMutation, internal.memory.internalUnpin, {
+            memoryId: input.memoryId,
+            writtenBy: input.writtenBy,
+          });
+        }
+        case "delete": {
+          if (input.memoryId === undefined) {
+            return err({ kind: "validation", message: "memory delete requires memoryId" });
+          }
+          return safeCall(runMutation, internal.memory.internalRemove, {
+            memoryId: input.memoryId,
+            writtenBy: input.writtenBy,
+          });
+        }
+      }
     },
   };
 }

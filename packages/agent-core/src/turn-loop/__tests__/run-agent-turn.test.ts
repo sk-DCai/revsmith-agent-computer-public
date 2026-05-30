@@ -108,6 +108,7 @@ function fakeProjectionWriter(): ProjectionWriter & {
     writeApprovalOrInterrupt: async () => ({ ok: true, value: undefined }),
     writeAuditEvent: async () => ({ ok: true, value: undefined }),
     writeDeliveryOutbox: async () => ({ ok: true, value: undefined }),
+    writeMemoryMutation: async () => ({ ok: true, value: undefined }),
   };
   return { ...writer, records };
 }

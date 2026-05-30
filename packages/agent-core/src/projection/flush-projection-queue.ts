@@ -46,7 +46,10 @@ import {
   type IdempotencyKey,
   type ProjectionContext,
 } from "./projection-writer-port.js";
-import { DeliveryOutboxInputSchema } from "./event-mappers/family-inputs.js";
+import {
+  DeliveryOutboxInputSchema,
+  MemoryMutationInputSchema,
+} from "./event-mappers/family-inputs.js";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_BASE_DELAY_MS = 200;
@@ -213,6 +216,14 @@ async function writeForItem(
       }
       return writer.writeDeliveryOutbox(input, idempotencyKey);
     }
+    case "memory_mutation":
+      // memory_mutation is a DIRECT-payload family (the harness enqueues a
+      // fully-formed memory op, not an agent-run event to map). It is handled by
+      // `writeDirectPayloadForItem`; the event-mapper path never applies.
+      return err({
+        kind: "validation",
+        message: "memory_mutation is a direct-payload family, not event-mapped",
+      });
   }
 }
 
@@ -236,6 +247,13 @@ async function writeDirectPayloadForItem(
       const parsed = DeliveryOutboxInputSchema.safeParse(item.payload);
       if (!parsed.success) return null;
       return writer.writeDeliveryOutbox(parsed.data, idempotencyKey);
+    }
+    case "memory_mutation": {
+      // P5 — desktop-origin memory edits ride a direct payload (a fully-formed
+      // memory op), not an agent-run event. Parse + route to the memory writer.
+      const parsed = MemoryMutationInputSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeMemoryMutation(parsed.data, idempotencyKey);
     }
     case "message_timeline":
     case "approval_or_interrupt":

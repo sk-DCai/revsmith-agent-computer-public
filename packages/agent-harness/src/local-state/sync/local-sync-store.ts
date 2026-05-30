@@ -27,10 +27,44 @@ import type { HarnessError } from "../../runtime/errors.js";
 /**
  * The mutable synced families this store mirrors. Messages are insert-only and
  * handled by `LocalMessageStore`, so they are not a family here.
+ *
+ * `memory` (P5) rides this same path but mirrors into THREE local tables
+ * (`memory_items` + `memory_fts` + `memory_vec`) in one transaction so desktop
+ * recall is local-first (memory-and-tasks.md "Canonical home & mirror
+ * direction"; contract §5).
  */
-export const SyncFamilySchema = z.enum(["task", "approval", "schedule"]);
+export const SyncFamilySchema = z.enum([
+  "task",
+  "approval",
+  "schedule",
+  "memory",
+]);
 
 export type SyncFamily = z.infer<typeof SyncFamilySchema>;
+
+/**
+ * Extra memory-only fields carried alongside the common sync fields. The mirror
+ * needs these to write the FTS5 (`content` + `variants`) and vector
+ * (`embedding`, gated on `embeddingStatus === "ready"`) tables in lockstep with
+ * `memory_items`. Present only on `family === "memory"` rows.
+ */
+export interface MemorySyncFields {
+  readonly employeeId: string;
+  readonly workspaceId: string | null;
+  readonly channel: string | null;
+  readonly type: string;
+  readonly category: string | null;
+  readonly content: string;
+  readonly variants: readonly string[];
+  readonly confidence: number;
+  readonly pinnedByUser: boolean;
+  readonly supersededAt: number | null;
+  readonly lastConfirmedAt: number | null;
+  readonly embeddingStatus: "pending" | "ready" | "failed" | null;
+  readonly embeddingVersion: number | null;
+  /** 1536-dim vector; null until the Convex embed pass fills it. */
+  readonly embedding: readonly number[] | null;
+}
 
 /**
  * One mirrored mutable row. This is the harness-internal shape (camelCase
@@ -89,6 +123,12 @@ export interface ApplyDeltaRow {
   readonly deletedAt: number | null;
   readonly requestId: string | null;
   readonly payload: Readonly<Record<string, unknown>>;
+  /**
+   * Present only when `family === "memory"`. Carries the FTS5 + vector columns
+   * so `applyMemoryRow` can write `memory_items`/`memory_fts`/`memory_vec` in
+   * one transaction. The store throws if a `memory` row arrives without it.
+   */
+  readonly memory?: MemorySyncFields;
 }
 
 /**
@@ -103,6 +143,14 @@ export interface UpsertLocalRow {
   readonly orgId: string;
   readonly requestId: string;
   readonly payload: Readonly<Record<string, unknown>>;
+  /**
+   * Present only when `family === "memory"` — a desktop-origin memory edit
+   * created offline. The vector is typically null (desktop has no local
+   * embedder; the Convex embed pass fills it on reconnect, then syncs it back
+   * as `ready`), so the FTS5 row is written but `memory_vec` is skipped until
+   * the embedding arrives (memory-and-tasks.md "Embedding lifecycle").
+   */
+  readonly memory?: MemorySyncFields;
 }
 
 /** Outcome of applying a single delta row (for test assertions + diagnostics). */
@@ -190,9 +238,13 @@ export interface LocalSyncStore {
 
 /**
  * Build the per-family scope cursor key. Tasks/approvals are keyed by
- * conversation; schedules by employee. Messages (handled elsewhere) use
- * `msg:<conversationId>`. Centralised so the desktop pull driver and the store
- * agree on the key format.
+ * conversation; schedules by employee; memory by `<orgId>:<employeeId>`
+ * (the AI-employee retrieval axis — memory-and-tasks.md "Scope model"). Messages
+ * (handled elsewhere) use `msg:<conversationId>`. Centralised so the desktop
+ * pull driver and the store agree on the key format.
+ *
+ * For memory the caller passes the composite scope id `<orgId>:<employeeId>`,
+ * yielding `memory:<orgId>:<employeeId>` (P5 doc Net-new #3).
  */
 export function syncCursorScopeKey(
   family: SyncFamily | "message",
@@ -205,6 +257,13 @@ export function syncCursorScopeKey(
         ? "approval"
         : family === "schedule"
           ? "schedule"
-          : "msg";
+          : family === "memory"
+            ? "memory"
+            : "msg";
   return `${prefix}:${scopeId}`;
+}
+
+/** Build the memory pull-scope id `<orgId>:<employeeId>` for `syncCursorScopeKey`. */
+export function memorySyncScopeId(orgId: string, employeeId: string): string {
+  return `${orgId}:${employeeId}`;
 }

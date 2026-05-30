@@ -32,8 +32,20 @@ import { z } from "zod";
 /**
  * The mutable synced families (contract §5). Messages are insert-only and use
  * a separate insert DTO, so they are not part of this union.
+ *
+ * `memory` (P5) rides this same mutable path — `memoryItems` carry a
+ * server-assigned `rev` + soft-delete tombstone and mirror down into the
+ * desktop SQLite memory mirror (`sqlite-vec` + FTS5) for offline recall
+ * (memory-and-tasks.md "Canonical home & mirror direction"; contract §5
+ * "Memory is also mirrored"). Memory gets its OWN family — it is NOT overloaded
+ * onto `task_or_project` (memory-and-tasks.md "Projection families").
  */
-export const SyncFamilySchema = z.enum(["task", "approval", "schedule"]);
+export const SyncFamilySchema = z.enum([
+  "task",
+  "approval",
+  "schedule",
+  "memory",
+]);
 
 export type SyncFamily = z.infer<typeof SyncFamilySchema>;
 
@@ -142,6 +154,79 @@ export const ScheduleDeltaSchema = z
 
 export type ScheduleDelta = z.infer<typeof ScheduleDeltaSchema>;
 
+// Embedding-status enum mirrored from the Convex `memoryItems` schema + the
+// LOCKED embedding lifecycle (memory-and-tasks.md "Embedding lifecycle"). The
+// mirror only writes a `memory_vec` row when status === "ready" (a `pending`
+// row is findable via FTS5 but skipped by vector search until embedded).
+const memoryEmbeddingStatusSchema = z
+  .enum(["pending", "ready", "failed"])
+  .nullable();
+
+// The LOCKED gemini-embedding-2 Matryoshka-truncated dimension (1536). A vector
+// of the wrong length is rejected at the seam so a stale-version row can never
+// be inserted into the fixed-width `memory_vec` table. `null` for a row that
+// has not been embedded yet (status pending/failed).
+const MEMORY_EMBEDDING_DIM = 1536;
+const memoryEmbeddingSchema = z
+  .array(z.number())
+  .length(MEMORY_EMBEDDING_DIM)
+  .nullable();
+
+/**
+ * Memory delta row (P5). `memoryItems` are mutable synced entities: they carry
+ * a server-assigned `rev` + soft-delete tombstone (`deletedAt`) like the other
+ * mutable families, and ALSO the embedding lifecycle + facet columns the
+ * desktop mirror needs to write all three local tables (`memory_items` +
+ * `memory_fts` + `memory_vec`) in one transaction.
+ *
+ * Server-time only (contract §5): there is no client clock field; `updatedAt`
+ * is the Convex-stamped value, conflict resolution uses `rev`. `.strict()`
+ * rejects extra keys.
+ *
+ * The scope key is `(orgId, employeeId)` — the AI-employee retrieval axis
+ * (memory-and-tasks.md "Scope model"). The desktop routes the row to the
+ * `memory:<orgId>:<employeeId>` pull cursor.
+ *
+ * `embedding` is the 1536-dim vector carried as a normal column (memory-and-tasks.md
+ * "One model, one dimension everywhere → vectors sync as a normal column"). It
+ * is `null` until the Convex embed pass fills it; the mirror inserts into
+ * `memory_vec` ONLY when `embeddingStatus === "ready"` AND `embedding` is
+ * present.
+ */
+export const MemoryDeltaSchema = z
+  .object({
+    family: z.literal("memory"),
+    memoryId: z.string().min(1),
+    orgId: z.string().min(1),
+    employeeId: z.string().min(1),
+    // Facet/render columns (mirror to `memory_items`).
+    workspaceId: z.string().min(1).nullable(),
+    channel: z.string().min(1).nullable(),
+    type: z.string().min(1),
+    category: z.string().min(1).nullable(),
+    content: z.string(),
+    variants: z.array(z.string()),
+    confidence: z.number(),
+    pinnedByUser: z.boolean(),
+    supersededAt: z.number().int().nonnegative().nullable(),
+    lastConfirmedAt: z.number().int().nonnegative().nullable(),
+    // Embedding lifecycle (LOCKED).
+    embeddingStatus: memoryEmbeddingStatusSchema,
+    embeddingVersion: z.number().int().nonnegative().nullable(),
+    embedding: memoryEmbeddingSchema,
+    // Mutable-sync fields (same as the other families).
+    rev: revSchema,
+    deletedAt: deletedAtSchema,
+    updatedAt: serverUpdatedAtSchema,
+    // Idempotency key for desktop-origin rows echoing back through Convex.
+    requestId: z.string().min(1).nullable(),
+    // Opaque renderable product slice for the memory tab.
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type MemoryDelta = z.infer<typeof MemoryDeltaSchema>;
+
 /**
  * Discriminated union of all mutable delta rows. The desktop pull driver
  * validates a pulled row against this before `applyDelta`.
@@ -150,6 +235,7 @@ export const MutableDeltaSchema = z.discriminatedUnion("family", [
   TaskDeltaSchema,
   ApprovalDeltaSchema,
   ScheduleDeltaSchema,
+  MemoryDeltaSchema,
 ]);
 
 export type MutableDelta = z.infer<typeof MutableDeltaSchema>;
@@ -309,6 +395,13 @@ export function stripDerivedCounters(
 export function parseMutableDelta(value: unknown): MutableDelta {
   return MutableDeltaSchema.parse(value);
 }
+
+export function parseMemoryDelta(value: unknown): MemoryDelta {
+  return MemoryDeltaSchema.parse(value);
+}
+
+/** The LOCKED memory embedding dimension (gemini-embedding-2, Matryoshka 1536). */
+export { MEMORY_EMBEDDING_DIM };
 
 export function parseMutableDeltaPage(value: unknown): MutableDeltaPage {
   return MutableDeltaPageSchema.parse(value);

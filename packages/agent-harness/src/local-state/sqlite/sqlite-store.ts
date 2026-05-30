@@ -14,6 +14,7 @@
 // (LocalEventLedger, ProjectionQueuePort, ...) is a thin `async` wrapper
 // added by the port adapters in Chunks 3-6, not here.
 
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 // Vendor default import: better-sqlite3 declares `export = Database` (CJS-style)
@@ -27,10 +28,39 @@ import {
   resolveDbPath,
 } from "./db-path.js";
 
+// P5: `sqlite-vec` is loaded LAZILY (a synchronous `require` inside the open
+// path), NOT a top-level `import`. The agent-host boot graph imports this module
+// to answer `getStatus` quickly; pulling the `sqlite-vec` loader + its resolver
+// into that static graph slowed the child-process boot past the 2s getStatus
+// deadline (the P2 startup-drain failure mode). Resolving it lazily keeps boot
+// fast — the cost (~12ms) is paid only when a store is actually opened.
+interface SqliteVecLoader {
+  load(db: { loadExtension(file: string, entrypoint?: string): void }): void;
+}
+let sqliteVecLoaderCache: SqliteVecLoader | null | undefined;
+function loadSqliteVecLoader(): SqliteVecLoader | null {
+  if (sqliteVecLoaderCache !== undefined) return sqliteVecLoaderCache;
+  try {
+    const req = createRequire(import.meta.url);
+    sqliteVecLoaderCache = req("sqlite-vec") as SqliteVecLoader;
+  } catch {
+    sqliteVecLoaderCache = null;
+  }
+  return sqliteVecLoaderCache;
+}
+
 export const SqliteStoreOptionsSchema = z.object({
   dir: z.string().min(1, "dir is required"),
   filename: z.string().min(1).default(DEFAULT_LOCAL_STATE_FILENAME),
   readonly: z.boolean().default(false),
+  // P5 (memory sync mirror): load the `sqlite-vec` extension after open so the
+  // `memory_vec` vec0 virtual table (migration v4) can be created and queried.
+  // Defaults true — the desktop always wants vector recall. Set false only for
+  // legacy DBs/tests that predate the memory mirror and want to avoid the
+  // native load (the migration runner still creates `memory_fts`/`memory_items`
+  // regardless; only `memory_vec` requires the extension). A failed load is
+  // surfaced via `vectorExtensionLoaded()` and never silently swallowed.
+  loadVectorExtension: z.boolean().default(true),
 });
 
 export type SqliteStoreOptions = z.input<typeof SqliteStoreOptionsSchema>;
@@ -56,6 +86,14 @@ export interface SqliteTx {
 
 export interface SqliteStore {
   isOpen(): boolean;
+  /**
+   * P5: whether the `sqlite-vec` extension loaded successfully on open. When
+   * false, the `memory_vec` vector recall stream is unavailable (the FTS5
+   * lexical floor still works); callers degrade to lexical-only recall. This is
+   * the startup self-check surface (P5 doc Risk 1) — a packaged build that
+   * cannot load the native extension reports false here rather than crashing.
+   */
+  vectorExtensionLoaded(): boolean;
   /**
    * Run `fn` inside a `BEGIN ... COMMIT`. Throws are propagated after rollback.
    * better-sqlite3 transactions are synchronous; `fn` must not return a
@@ -120,6 +158,34 @@ export function createSqliteStore(options: SqliteStoreOptions): SqliteStore {
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
 
+  // P5 (memory sync mirror): load the `sqlite-vec` extension so the `memory_vec`
+  // vec0 virtual table (migration v4) can be created + queried. We use the
+  // vendor loader (`sqlite-vec` getLoadablePath → db.loadExtension) exactly as
+  // its installed index.mjs documents — never a hand-rolled path. A failed load
+  // (unsupported platform, missing native artifact in a packaged build) is
+  // recorded, not thrown: the FTS5 lexical floor + the rest of local-state keep
+  // working, and recall degrades to lexical-only (memory-and-tasks.md "the
+  // lexical floor is always used; vector is additive, never a gate").
+  let vectorLoaded = false;
+  if (parsed.loadVectorExtension) {
+    try {
+      const loader = loadSqliteVecLoader();
+      if (loader !== null) {
+        loader.load(db);
+        // Self-check (P5 doc Risk 1): prove the extension actually answers, not
+        // just that loadExtension did not throw. `vec_version()` is a cheap
+        // scalar the extension registers.
+        const row = db.prepare("SELECT vec_version() AS v").get() as
+          | { v: string }
+          | undefined;
+        vectorLoaded = typeof row?.v === "string" && row.v.length > 0;
+      }
+    } catch {
+      // Non-fatal — see comment above. `vectorExtensionLoaded()` reports false.
+      vectorLoaded = false;
+    }
+  }
+
   let closed = false;
 
   const tx: SqliteTx = {
@@ -135,6 +201,9 @@ export function createSqliteStore(options: SqliteStoreOptions): SqliteStore {
     isOpen(): boolean {
       // db.open flips to false on close() per better-sqlite3 docs.
       return !closed && db.open;
+    },
+    vectorExtensionLoaded(): boolean {
+      return vectorLoaded;
     },
     transaction<T>(fn: (handle: SqliteTx) => T): T {
       const runner = db.transaction((): T => fn(tx));

@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { toStorageHarnessError } from "../errors.js";
 import {
+  ensureMemoryVecTable,
   LOCAL_STATE_SCHEMA_VERSION,
   MIGRATIONS,
   runMigrations,
@@ -289,8 +290,9 @@ describe("runMigrations", () => {
       }
       expect(tableNames(upToV2)).not.toContain("sync_tasks");
 
+      // All migrations after v2 are pending (v3 sync mirror + v4 memory mirror).
       const applied = runMigrations(upToV2);
-      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(applied.isOk() && applied.value.applied).toBe(MIGRATIONS.length - 2);
       expect(tableNames(upToV2)).toContain("sync_tasks");
       expect(tableNames(upToV2)).toContain("sync_cursors");
 
@@ -299,6 +301,124 @@ describe("runMigrations", () => {
       expect(rerun.isOk() && rerun.value.applied).toBe(0);
     } finally {
       upToV2.close();
+    }
+  });
+
+  // P5 (memory sync mirror): migration v4 adds `memory_items` + `memory_fts`,
+  // and `ensureMemoryVecTable` adds `memory_vec` when sqlite-vec is loaded.
+  it("creates the v4 memory_items + memory_fts tables", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      const tables = tableNames(store);
+      expect(tables).toContain("memory_items");
+      expect(tables).toContain("memory_fts");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("ensureMemoryVecTable creates memory_vec (when sqlite-vec loaded) + is idempotent", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const created = ensureMemoryVecTable(store);
+      // The extension loads in this test env (createSqliteStore loads it).
+      expect(store.vectorExtensionLoaded()).toBe(true);
+      expect(created).toBe(true);
+      expect(tableNames(store)).toContain("memory_vec");
+      // Idempotent re-run (CREATE ... IF NOT EXISTS).
+      expect(ensureMemoryVecTable(store)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v4 memory_items carries the lifecycle + sync columns", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const cols = store
+        .prepare<[], { name: string }>("PRAGMA table_info(memory_items)")
+        .all()
+        .map((r) => r.name);
+      for (const expected of [
+        "memory_id",
+        "org_id",
+        "employee_id",
+        "workspace_id",
+        "channel",
+        "type",
+        "category",
+        "content",
+        "variants_json",
+        "confidence",
+        "pinned_by_user",
+        "superseded_at",
+        "embedding_status",
+        "embedding_version",
+        "rev",
+        "deleted_at",
+        "updated_at",
+        "last_confirmed_at",
+        "payload_json",
+        "request_id",
+      ]) {
+        expect(cols).toContain(expected);
+      }
+      // Derived counters are NEVER columns (server-recomputed, never synced).
+      expect(cols).not.toContain("access_count");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v4 creates the idx_memory_emp_active index", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const indexes = store
+        .prepare<[], { name: string }>(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='memory_items' ORDER BY name",
+        )
+        .all()
+        .map((r) => r.name);
+      expect(indexes).toContain("idx_memory_emp_active");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("applies v4 on a DB that already has v1+v2+v3, then is idempotent", () => {
+    const upToV3 = freshStore();
+    const v1v2v3 = MIGRATIONS.filter((m) => m.version <= 3);
+    expect(v1v2v3.length).toBe(3);
+    try {
+      upToV3.exec(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
+          ") WITHOUT ROWID;",
+      );
+      for (const m of v1v2v3) {
+        upToV3.transaction((tx) => {
+          tx.exec(m.sql);
+          tx.prepare(
+            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+          ).run(m.version, new Date().toISOString());
+        });
+      }
+      expect(tableNames(upToV3)).not.toContain("memory_items");
+
+      const applied = runMigrations(upToV3);
+      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(tableNames(upToV3)).toContain("memory_items");
+      expect(tableNames(upToV3)).toContain("memory_fts");
+
+      const rerun = runMigrations(upToV3);
+      expect(rerun.isOk() && rerun.value.applied).toBe(0);
+    } finally {
+      upToV3.close();
     }
   });
 });

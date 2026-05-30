@@ -93,6 +93,38 @@ function toApplyRow(delta: MutableDelta, scopeId: string): ApplyDeltaRow {
       payload: delta.payload,
     };
   }
+  if (delta.family === "memory") {
+    // Memory rows mirror into three local tables; the apply store needs the
+    // FTS5 + vector columns alongside the common sync fields. The scope key is
+    // the employeeId (the live-row index axis); the cursor scope is the
+    // composite `<orgId>:<employeeId>` handled by the caller.
+    return {
+      family: "memory",
+      entityId: delta.memoryId,
+      scopeKey: delta.employeeId,
+      orgId: delta.orgId,
+      rev: delta.rev,
+      deletedAt: delta.deletedAt,
+      requestId: delta.requestId,
+      payload: delta.payload,
+      memory: {
+        employeeId: delta.employeeId,
+        workspaceId: delta.workspaceId,
+        channel: delta.channel,
+        type: delta.type,
+        category: delta.category,
+        content: delta.content,
+        variants: delta.variants,
+        confidence: delta.confidence,
+        pinnedByUser: delta.pinnedByUser,
+        supersededAt: delta.supersededAt,
+        lastConfirmedAt: delta.lastConfirmedAt,
+        embeddingStatus: delta.embeddingStatus,
+        embeddingVersion: delta.embeddingVersion,
+        embedding: delta.embedding,
+      },
+    };
+  }
   return {
     family: "schedule",
     entityId: delta.scheduleId,

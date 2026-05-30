@@ -24,6 +24,7 @@ import type {
   ArtifactMetadataInput,
   AuditEventInput,
   DeliveryOutboxInput,
+  MemoryMutationInput,
   MessageTimelineInput,
   ResultRefMetadataInput,
   TaskOrProjectInput,
@@ -118,6 +119,12 @@ export interface ConvexProjectionWriter {
   ): Promise<Result<void, ProjectionError>>;
   writeDeliveryOutbox(
     input: DeliveryOutboxInput,
+    idempotencyKey: IdempotencyKey,
+  ): Promise<Result<void, ProjectionError>>;
+  // P5 — desktop-origin memory edits → `internal.memory.*` (rev-assigned by the
+  // P3 helper Convex-side; the row syncs back down via the delta pull).
+  writeMemoryMutation(
+    input: MemoryMutationInput,
     idempotencyKey: IdempotencyKey,
   ): Promise<Result<void, ProjectionError>>;
 }

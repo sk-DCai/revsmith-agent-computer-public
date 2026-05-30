@@ -469,6 +469,8 @@ export {
   type LocalSyncRow,
   LocalSyncRowSchema,
   type LocalSyncStore,
+  type MemorySyncFields,
+  memorySyncScopeId,
   type SetCursorInput,
   type SyncCursorRecord,
   SyncCursorSchema,
@@ -488,6 +490,24 @@ export {
   type PullMutableFamilyResult,
   pullMutableFamily,
 } from "./local-state/sync/pull-deltas.js";
+
+// P5 — local memory recall mechanics (FTS5 + sqlite-vec over the SQLite mirror).
+// The FUSION/weight/budget policy lives in agent-core; this is the desktop data
+// plane that produces the ranked streams + raw signals the fuser consumes.
+export {
+  buildFtsMatchExpr,
+  createLocalMemoryRecall,
+  LOCAL_RECALL_STREAM_LIMIT,
+  type CreateLocalMemoryRecallOptions,
+  type LocalMemoryRecall,
+  type LocalRankedStream,
+  type LocalRecallCandidate,
+  type LocalRecallRequest,
+  type LocalRecallResult,
+} from "./local-state/memory-recall/local-memory-recall.js";
+export {
+  ensureMemoryVecTable,
+} from "./local-state/sqlite/migrations/index.js";
 
 // Local State — SQLite implementations (Phase 05)
 export {

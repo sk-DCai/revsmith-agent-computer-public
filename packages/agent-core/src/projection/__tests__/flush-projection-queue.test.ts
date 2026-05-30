@@ -34,6 +34,7 @@ function noopWriter(
     writeApprovalOrInterrupt: okWrite,
     writeAuditEvent: okWrite,
     writeDeliveryOutbox: okWrite,
+    writeMemoryMutation: okWrite,
     ...overrides,
   };
 }
