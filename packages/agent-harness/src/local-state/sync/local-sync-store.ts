@@ -38,6 +38,7 @@ export const SyncFamilySchema = z.enum([
   "approval",
   "schedule",
   "memory",
+  "graph",
 ]);
 
 export type SyncFamily = z.infer<typeof SyncFamilySchema>;
@@ -64,6 +65,34 @@ export interface MemorySyncFields {
   readonly embeddingVersion: number | null;
   /** 1536-dim vector; null until the Convex embed pass fills it. */
   readonly embedding: readonly number[] | null;
+}
+
+/**
+ * Extra GRAPH-only fields carried alongside the common sync fields (P7). The
+ * graph mirrors four ORG-shared tables (entities / links / relations / lookup)
+ * discriminated by `kind`. Present only on `family === "graph"` rows. The
+ * server-DERIVED `weight` rides here for local ranking but is recomputed from
+ * the mirrored evidence — it is NOT a last-write field on the delta DTO.
+ */
+export interface GraphSyncFields {
+  readonly kind: "entity" | "link" | "relation" | "lookup";
+  // entity
+  readonly type?: string;
+  readonly name?: string;
+  readonly normalizedName?: string;
+  readonly aliases?: readonly string[];
+  readonly metadata?: Readonly<Record<string, string>> | null;
+  // link / relation
+  readonly memoryId?: string;
+  readonly entityId?: string;
+  readonly fromEntityId?: string;
+  readonly toEntityId?: string;
+  readonly relation?: string;
+  readonly weight?: number;
+  readonly sourceMessageIds?: readonly string[];
+  readonly stale?: boolean;
+  // lookup
+  readonly entries?: ReadonlyArray<{ memoryId: string; weight: number }>;
 }
 
 /**
@@ -129,6 +158,12 @@ export interface ApplyDeltaRow {
    * one transaction. The store throws if a `memory` row arrives without it.
    */
   readonly memory?: MemorySyncFields;
+  /**
+   * Present only when `family === "graph"`. Carries the kind-specific graph
+   * columns so the graph mirror can write the right org-shared table. The store
+   * throws if a `graph` row arrives without it.
+   */
+  readonly graph?: GraphSyncFields;
 }
 
 /**
@@ -259,7 +294,9 @@ export function syncCursorScopeKey(
           ? "schedule"
           : family === "memory"
             ? "memory"
-            : "msg";
+            : family === "graph"
+              ? "graph"
+              : "msg";
   return `${prefix}:${scopeId}`;
 }
 

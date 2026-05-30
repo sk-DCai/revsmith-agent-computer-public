@@ -37,6 +37,7 @@ import {
   type ApplyDeltaResult,
   type ApplyDeltaRow,
   type ApplyOutcome,
+  type GraphSyncFields,
   type LocalSyncRow,
   LocalSyncRowSchema,
   type LocalSyncStore,
@@ -52,11 +53,17 @@ import {
   type MemoryDbRow,
   type MemoryMirror,
 } from "./memory-mirror.js";
+import {
+  createGraphMirror,
+  type GraphDbRow,
+  type GraphMirror,
+} from "./graph-mirror.js";
 
 // The single-table families (tasks/approvals/schedules) share the table-driven
-// machinery below. Memory is special — it writes three tables — so it is NOT in
-// `FAMILY_TABLES` and is routed through `createMemoryMirror` instead.
-type SingleTableFamily = Exclude<SyncFamily, "memory">;
+// machinery below. Memory (three tables) and graph (four tables) are special —
+// they are NOT in `FAMILY_TABLES` and are routed through `createMemoryMirror` /
+// `createGraphMirror` instead.
+type SingleTableFamily = Exclude<SyncFamily, "memory" | "graph">;
 const SINGLE_TABLE_FAMILIES: readonly SingleTableFamily[] = [
   "task",
   "approval",
@@ -229,6 +236,48 @@ function parseMemoryRow(
   return ok(parsed.data);
 }
 
+// Map a graph mirror row to the common `LocalSyncRow` shape. The surfaced
+// `scopeKey` is the orgId (the graph is org-shared — Scope model LOCKED). The
+// canonical render source is `payload_json` (same convention as other families).
+function parseGraphRow(row: GraphDbRow): Result<LocalSyncRow, HarnessError> {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch (caught) {
+    return err({
+      kind: "programmer_error",
+      message: `corrupt graph sync payload_json at ${row.entity_id}: ${
+        caught instanceof Error ? caught.message : String(caught)
+      }`,
+    });
+  }
+  const candidate = {
+    family: "graph",
+    entityId: row.entity_id,
+    scopeKey: row.org_id,
+    orgId: row.org_id,
+    rev: row.rev,
+    deletedAt: row.deleted_at,
+    requestId: row.request_id,
+    payload,
+    updatedAt: row.updated_at,
+  };
+  const parsed = LocalSyncRowSchema.safeParse(candidate);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    return err({
+      kind: "validation_error",
+      path: first
+        ? first.path.map((p) => (typeof p === "number" ? p : String(p)))
+        : [],
+      message: `corrupt graph sync row at ${row.entity_id}: ${
+        first ? first.message : "invalid row"
+      }`,
+    });
+  }
+  return ok(parsed.data);
+}
+
 function parseRow(
   family: SingleTableFamily,
   row: SyncDbRow,
@@ -283,8 +332,10 @@ export function createSqliteSyncStore(
   const { store } = options;
   const now = options.now ?? ((): string => new Date().toISOString());
 
-  // The memory family mirrors three tables; everything else is single-table.
+  // The memory family mirrors three tables; the graph family mirrors four
+  // (org-shared). Everything else is single-table.
   const memoryMirror: MemoryMirror = createMemoryMirror(store);
+  const graphMirror: GraphMirror = createGraphMirror(store);
   const vectorEnabled = store.vectorExtensionLoaded();
 
   // Prepared SELECTs per single-table family (read the current local row by id).
@@ -506,6 +557,83 @@ export function createSqliteSyncStore(
     return "ignored_stale";
   }
 
+  function requireGraphFields(
+    row: { entityId: string; graph?: GraphSyncFields },
+  ): GraphSyncFields {
+    if (row.graph === undefined) {
+      throw new Error(
+        `graph delta row ${row.entityId} is missing graph fields`,
+      );
+    }
+    return row.graph;
+  }
+
+  // Graph apply — identical rev/echo/tombstone DECISION logic to applyOneRow,
+  // but each write targets one of FOUR org-shared graph tables via `graphMirror`
+  // (keyed by `graph.kind`). Kept structurally parallel so the LOCKED apply rule
+  // is enforced the same way for every mutable family.
+  function applyGraphOneRow(
+    incoming: ApplyDeltaRow,
+    timestamp: string,
+  ): ApplyOutcome {
+    const graph = requireGraphFields(incoming);
+    const existing: GraphDbRow | undefined = graphMirror.selectById(
+      graph.kind,
+      incoming.entityId,
+    );
+
+    if (existing === undefined) {
+      if (incoming.deletedAt !== null) return "ignored_stale";
+      graphMirror.upsert({
+        rowId: incoming.entityId,
+        orgId: incoming.orgId,
+        rev: incoming.rev,
+        deletedAt: incoming.deletedAt,
+        requestId: incoming.requestId,
+        updatedAt: timestamp,
+        payload: incoming.payload,
+        graph,
+      });
+      return "inserted";
+    }
+
+    if (existing.rev === null) {
+      if (
+        incoming.requestId !== null &&
+        existing.request_id === incoming.requestId
+      ) {
+        graphMirror.adoptRev(
+          graph.kind,
+          incoming.entityId,
+          incoming.rev,
+          incoming.deletedAt,
+          timestamp,
+        );
+        return "adopted_echo";
+      }
+      return "ignored_unsynced_local";
+    }
+
+    if (incoming.rev > existing.rev) {
+      if (incoming.deletedAt !== null) {
+        graphMirror.delete(graph.kind, incoming.entityId);
+        return "deleted";
+      }
+      graphMirror.upsert({
+        rowId: incoming.entityId,
+        orgId: incoming.orgId,
+        rev: incoming.rev,
+        deletedAt: incoming.deletedAt,
+        requestId: incoming.requestId ?? existing.request_id,
+        updatedAt: timestamp,
+        payload: incoming.payload,
+        graph,
+      });
+      return "updated";
+    }
+    return "ignored_stale";
+  }
+
   function applyOneRow(
     family: SingleTableFamily,
     incoming: ApplyDeltaRow,
@@ -592,7 +720,9 @@ export function createSqliteSyncStore(
           outcomes.push(
             family === "memory"
               ? applyMemoryOneRow(row, timestamp)
-              : applyOneRow(family, row, timestamp),
+              : family === "graph"
+                ? applyGraphOneRow(row, timestamp)
+                : applyOneRow(family, row, timestamp),
           );
         }
       });
@@ -608,6 +738,12 @@ export function createSqliteSyncStore(
     const timestamp = now();
     try {
       // Local write: rev stays NULL (server assigns on accept), no tombstone.
+      if (row.family === "graph") {
+        // The entity graph is ORG-shared and server-populated by the write pass;
+        // the desktop never originates a graph row offline (it is downward-sync
+        // only). Reject a local graph write explicitly.
+        throw new Error("graph rows are server-populated; no local upsert");
+      }
       if (row.family === "memory") {
         const memory = requireMemoryFields(row);
         // Wrap in a transaction so the three memory tables stay consistent.
@@ -658,6 +794,19 @@ export function createSqliteSyncStore(
       if (row === undefined) return ok(null);
       return parseMemoryRow(row);
     }
+    if (family === "graph") {
+      // The kind is not known from (family, id) alone, so probe each graph
+      // table by id and return the first hit (ids are unique across kinds).
+      try {
+        for (const kind of ["entity", "link", "relation", "lookup"] as const) {
+          const row = graphMirror.selectById(kind, entityId);
+          if (row !== undefined) return parseGraphRow(row);
+        }
+      } catch (caught) {
+        return err(toStorageHarnessError(caught, { op: "sync_store.getRow" }));
+      }
+      return ok(null);
+    }
     let row: SyncDbRow | undefined;
     try {
       row = selectByIdStmts[family].get(entityId);
@@ -687,6 +836,25 @@ export function createSqliteSyncStore(
         const parsed = parseMemoryRow(row);
         if (parsed.isErr()) return err(parsed.error);
         out.push(parsed.value);
+      }
+      return ok(out);
+    }
+    if (family === "graph") {
+      // The graph `scopeKey` is the orgId (org-shared). Return live rows across
+      // all four graph tables for the org.
+      const out: LocalSyncRow[] = [];
+      try {
+        for (const kind of ["entity", "link", "relation", "lookup"] as const) {
+          for (const row of graphMirror.listLiveByOrg(kind, scopeKey)) {
+            const parsed = parseGraphRow(row);
+            if (parsed.isErr()) return err(parsed.error);
+            out.push(parsed.value);
+          }
+        }
+      } catch (caught) {
+        return err(
+          toStorageHarnessError(caught, { op: "sync_store.listByScope" }),
+        );
       }
       return ok(out);
     }

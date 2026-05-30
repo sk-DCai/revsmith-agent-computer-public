@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 5;
+export const LOCAL_STATE_SCHEMA_VERSION = 6;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -330,6 +330,82 @@ CREATE INDEX idx_digest_jobs_status ON digest_jobs(status, updated_at);
 CREATE INDEX idx_digest_jobs_task ON digest_jobs(task_id);
 `;
 
+// P7 (entity graph mirror): SQLite mirror tables for the ORG-shared entity graph
+// (entities + memory↔entity links + entity↔entity relations + the precomputed
+// lookup) so OFFLINE recall has the graph floor (memory-and-tasks.md "Graph as
+// the third RRF stream"). Org-scoped (the graph is shared across AI employees —
+// Scope model LOCKED), unlike the employee-scoped memory mirror. Mutable synced
+// (`rev` + `deleted_at`). `weight` is server-DERIVED and recomputed locally — it
+// is NOT a last-write field on the delta DTO. Kept byte-identical to the CREATE
+// statements in `0006_entity_graph.sql` (same convention v1-v5 follow — the
+// package ships TS source, not bundled .sql).
+const ENTITY_GRAPH_SCHEMA_SQL = `
+CREATE TABLE graph_entities (
+  entity_id        TEXT PRIMARY KEY,      -- Convex Id after sync, or local uuid pre-sync
+  org_id           TEXT    NOT NULL,
+  type             TEXT    NOT NULL,      -- customer | person | deal | ... | file
+  name             TEXT    NOT NULL,
+  normalized_name  TEXT    NOT NULL,      -- dedupe key
+  aliases_json     TEXT,                  -- JSON array of alternate names
+  metadata_json    TEXT,                  -- JSON object of tool-output fields
+  rev              INTEGER,               -- server-assigned monotonic rev; NULL = local unsynced
+  deleted_at       INTEGER,               -- tombstone (server ms); NULL = live row
+  updated_at       TEXT    NOT NULL,
+  payload_json     TEXT    NOT NULL,
+  request_id       TEXT
+);
+CREATE INDEX idx_graph_entities_org ON graph_entities(org_id, deleted_at);
+CREATE INDEX idx_graph_entities_dedupe ON graph_entities(org_id, type, normalized_name);
+
+CREATE TABLE graph_links (
+  link_id          TEXT PRIMARY KEY,
+  org_id           TEXT    NOT NULL,
+  memory_id        TEXT    NOT NULL,
+  entity_id        TEXT    NOT NULL,
+  relation         TEXT    NOT NULL,      -- about | applies_to | derived_from | supersedes
+  weight           REAL    NOT NULL DEFAULT 0,  -- DERIVED (recomputed locally), not a last-write
+  rev              INTEGER,
+  deleted_at       INTEGER,
+  updated_at       TEXT    NOT NULL,
+  payload_json     TEXT    NOT NULL,
+  request_id       TEXT
+);
+CREATE INDEX idx_graph_links_org ON graph_links(org_id, deleted_at);
+CREATE INDEX idx_graph_links_entity ON graph_links(entity_id);
+CREATE INDEX idx_graph_links_memory ON graph_links(memory_id);
+
+CREATE TABLE graph_relations (
+  relation_id          TEXT PRIMARY KEY,
+  org_id               TEXT    NOT NULL,
+  from_entity_id       TEXT    NOT NULL,
+  to_entity_id         TEXT    NOT NULL,
+  relation             TEXT    NOT NULL,  -- works_at | reports_to | ... | related_to
+  weight               REAL    NOT NULL DEFAULT 0,  -- DERIVED (evidence count), not a last-write
+  source_message_ids_json TEXT,           -- JSON array (evidence the weight derives from)
+  stale                INTEGER NOT NULL DEFAULT 0,  -- 1 = invalidated by a supersession cascade
+  rev                  INTEGER,
+  deleted_at           INTEGER,
+  updated_at           TEXT    NOT NULL,
+  payload_json         TEXT    NOT NULL,
+  request_id           TEXT
+);
+CREATE INDEX idx_graph_relations_org ON graph_relations(org_id, deleted_at);
+CREATE INDEX idx_graph_relations_from ON graph_relations(from_entity_id);
+CREATE INDEX idx_graph_relations_to ON graph_relations(to_entity_id);
+
+CREATE TABLE graph_lookup (
+  entity_id   TEXT PRIMARY KEY,           -- precomputed entityId -> top-K memoryIds
+  org_id      TEXT    NOT NULL,
+  entries_json TEXT   NOT NULL,           -- JSON [{memoryId, weight}], best-first
+  rev         INTEGER,
+  deleted_at  INTEGER,
+  updated_at  TEXT    NOT NULL,
+  payload_json TEXT   NOT NULL,
+  request_id  TEXT
+);
+CREATE INDEX idx_graph_lookup_org ON graph_lookup(org_id, deleted_at);
+`;
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
@@ -343,6 +419,7 @@ export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 3, name: "sync_mirror", sql: SYNC_MIRROR_SCHEMA_SQL },
   { version: 4, name: "memory_mirror", sql: MEMORY_MIRROR_SCHEMA_SQL },
   { version: 5, name: "task_digests", sql: TASK_DIGESTS_SCHEMA_SQL },
+  { version: 6, name: "entity_graph", sql: ENTITY_GRAPH_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

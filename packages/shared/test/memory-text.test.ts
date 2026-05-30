@@ -103,4 +103,58 @@ assert.equal(stripSecrets(clean), clean);
 // Idempotent: redacting twice is stable.
 assert.equal(stripSecrets(strippedKey), strippedKey);
 
+// ---------------------------------------------------------------------------
+// stripSecrets — P7 full pattern bank
+// ---------------------------------------------------------------------------
+
+// Provider tokens with recognizable prefixes.
+assert.ok(
+  !stripSecrets("token ghp_ABCDEFGHIJKLMNOPQRSTUVWX0123456789").includes("ghp_"),
+);
+assert.ok(
+  !stripSecrets("slack xoxb-1234567890-abcdefghij").includes("xoxb-1234567890"),
+);
+assert.ok(
+  !stripSecrets("stripe sk_live_ABCDEFGHIJKLMNOP1234").includes("sk_live_"),
+);
+assert.ok(
+  !stripSecrets("g AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q7").includes("AIzaSy"),
+);
+
+// JWT.
+const jwt =
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+assert.ok(!stripSecrets(`auth ${jwt}`).includes("eyJhbGci"));
+
+// PEM private-key block.
+const pem =
+  "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqh\nkiG9w0B\n-----END PRIVATE KEY-----";
+const strippedPem = stripSecrets(`key:\n${pem}`);
+assert.ok(!strippedPem.includes("BEGIN PRIVATE KEY"));
+assert.ok(!strippedPem.includes("MIIEvQ"));
+
+// key=value secret assignments keep the key name, redact the value.
+const kv = stripSecrets("config password=Sup3rSecretPass!");
+assert.ok(!kv.includes("Sup3rSecretPass"));
+assert.ok(kv.includes("password="));
+const kv2 = stripSecrets("api_key: abcdef1234567890ghij");
+assert.ok(!kv2.includes("abcdef1234567890"));
+
+// URL basic-auth credentials redacted, scheme + host kept.
+const url = stripSecrets("clone https://alice:hunter2pass@github.com/acme/repo");
+assert.ok(!url.includes("alice:hunter2pass"));
+assert.ok(url.includes("https://"));
+assert.ok(url.includes("@github.com"));
+
+// SSN.
+assert.ok(!stripSecrets("ssn 123-45-6789 on file").includes("123-45-6789"));
+
+// New patterns stay idempotent.
+assert.equal(stripSecrets(kv), stripSecrets(kv));
+assert.equal(stripSecrets(strippedPem), strippedPem);
+
+// Ordinary B2B text with hyphenated words / dates is still untouched.
+const clean2 = "Net-30 terms, kickoff 2026-Q3, review on 2026-05-30";
+assert.equal(stripSecrets(clean2), clean2);
+
 console.log("memory-text.test.ts: all assertions passed");

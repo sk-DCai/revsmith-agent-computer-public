@@ -6,6 +6,7 @@ import {
   ApprovalDeltaSchema,
   assertNoDerivedCounters,
   DERIVED_COUNTER_FIELDS,
+  GraphDeltaSchema,
   MessageInsertSchema,
   MutableDeltaSchema,
   ScheduleDeltaSchema,
@@ -147,6 +148,53 @@ describe("MutableDeltaSchema (discriminated union)", () => {
       family: "memory",
     });
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe("GraphDeltaSchema (P7) — derived weight is NEVER synced", () => {
+  function baseGraphDelta() {
+    return {
+      family: "graph" as const,
+      kind: "relation" as const,
+      entityRowId: "rel_1",
+      orgId: "org_1",
+      rev: 4,
+      deletedAt: null,
+      updatedAt: 1_700_000_000_000,
+      requestId: null,
+      payload: {
+        relation: "works_at",
+        fromEntityId: "ent_a",
+        toEntityId: "ent_b",
+        sourceMessageIds: ["m1", "m2"],
+      },
+    };
+  }
+
+  it("accepts a valid graph delta with no weight", () => {
+    expect(GraphDeltaSchema.safeParse(baseGraphDelta()).success).toBe(true);
+  });
+
+  it("REJECTS a top-level `weight` field (.strict) — weight is server-derived", () => {
+    const withWeight = { ...baseGraphDelta(), weight: 0.5 };
+    expect(GraphDeltaSchema.safeParse(withWeight).success).toBe(false);
+  });
+
+  it("`weight` is a DERIVED_COUNTER_FIELD so stripDerivedCounters removes it from the payload", () => {
+    expect(DERIVED_COUNTER_FIELDS).toContain("weight");
+    const out = stripDerivedCounters({
+      relation: "works_at",
+      weight: 0.7,
+      sourceMessageIds: ["m1"],
+    });
+    expect(out).toEqual({ relation: "works_at", sourceMessageIds: ["m1"] });
+    expect("weight" in out).toBe(false);
+  });
+
+  it("the discriminated union routes a graph row to the graph schema", () => {
+    const parsed = MutableDeltaSchema.safeParse(baseGraphDelta());
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.family).toBe("graph");
   });
 });
 

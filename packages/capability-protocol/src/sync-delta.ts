@@ -45,20 +45,27 @@ export const SyncFamilySchema = z.enum([
   "approval",
   "schedule",
   "memory",
+  "graph",
 ]);
 
 export type SyncFamily = z.infer<typeof SyncFamilySchema>;
 
 /**
- * Derived counter field names that MUST NOT appear in any delta DTO. The server
- * recomputes these from source rows in the same mutation (contract §5); the
- * client holds optimistic local values and the server recompute wins on sync.
- * Exported so both Convex and the harness can assert exclusion at runtime.
+ * Derived counter/weight field names that MUST NOT appear in any delta DTO. The
+ * server recomputes these from source/evidence rows in the same mutation
+ * (contract §5; memory-and-tasks.md "Derived-counter principle"); the client
+ * holds optimistic local values and the server recompute wins on sync. Exported
+ * so both Convex and the harness can assert exclusion at runtime.
+ *
+ * P7 adds graph edge `weight` — it is server-DERIVED from evidence rows
+ * (sourceMessageIds count / confidence), never a client last-write, so it is
+ * excluded from the graph delta DTO exactly like the task counters.
  */
 export const DERIVED_COUNTER_FIELDS = [
   "approvalCount",
   "pendingApprovalCount",
   "subTaskCount",
+  "weight",
 ] as const;
 
 export type DerivedCounterField = (typeof DERIVED_COUNTER_FIELDS)[number];
@@ -228,6 +235,39 @@ export const MemoryDeltaSchema = z
 export type MemoryDelta = z.infer<typeof MemoryDeltaSchema>;
 
 /**
+ * Graph delta row (P7). The entity graph (`memoryEntities` / `memoryEntityLinks`
+ * / `memoryEntityRelations` / `memoryGraphLookup`) mirrors down so OFFLINE recall
+ * has the graph floor (memory-and-tasks.md "Graph as the third RRF stream").
+ *
+ * Scope is the ORG — entities/graph are org-SHARED across AI employees (Scope
+ * model LOCKED), unlike memory's `(orgId, employeeId)` axis. The desktop routes
+ * the row to the `graph:<orgId>` pull cursor.
+ *
+ * The four graph row kinds ride one family discriminated by `kind`. The
+ * server-DERIVED `weight` is intentionally ABSENT (it is in DERIVED_COUNTER_FIELDS
+ * and recomputed locally from the mirrored evidence); `.strict()` rejects it.
+ * `payload` carries the renderable/queryable slice (names, aliases, relation,
+ * entries) with weight stripped.
+ */
+export const GraphDeltaSchema = z
+  .object({
+    family: z.literal("graph"),
+    // entity | link | relation | lookup — the graph table this row mirrors.
+    kind: z.enum(["entity", "link", "relation", "lookup"]),
+    entityRowId: z.string().min(1),
+    orgId: z.string().min(1),
+    rev: revSchema,
+    deletedAt: deletedAtSchema,
+    updatedAt: serverUpdatedAtSchema,
+    requestId: z.string().min(1).nullable(),
+    // `weight` is NEVER carried here (derived). The payload is weight-stripped.
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type GraphDelta = z.infer<typeof GraphDeltaSchema>;
+
+/**
  * Discriminated union of all mutable delta rows. The desktop pull driver
  * validates a pulled row against this before `applyDelta`.
  */
@@ -236,6 +276,7 @@ export const MutableDeltaSchema = z.discriminatedUnion("family", [
   ApprovalDeltaSchema,
   ScheduleDeltaSchema,
   MemoryDeltaSchema,
+  GraphDeltaSchema,
 ]);
 
 export type MutableDelta = z.infer<typeof MutableDeltaSchema>;
@@ -349,15 +390,25 @@ type _ScheduleDeltaHasNoCounters = ForbidDerivedCounters<ScheduleDelta> extends 
     ? true
     : never
   : never;
+// P7 — the graph delta must never carry the derived `weight` (it is in
+// DERIVED_COUNTER_FIELDS). The mapped type strips weight; the round-trip must be
+// identity, proving no top-level weight field rides the DTO.
+type _GraphDeltaHasNoCounters = ForbidDerivedCounters<GraphDelta> extends GraphDelta
+  ? GraphDelta extends ForbidDerivedCounters<GraphDelta>
+    ? true
+    : never
+  : never;
 
 // Force the compiler to evaluate the guards (unused-value rule is satisfied via
 // the `satisfies` check below).
 const _taskGuard: _TaskDeltaHasNoCounters = true;
 const _approvalGuard: _ApprovalDeltaHasNoCounters = true;
 const _scheduleGuard: _ScheduleDeltaHasNoCounters = true;
+const _graphGuard: _GraphDeltaHasNoCounters = true;
 void _taskGuard;
 void _approvalGuard;
 void _scheduleGuard;
+void _graphGuard;
 
 /**
  * Runtime guard: asserts a delta payload record carries no derived-counter key.
@@ -398,6 +449,10 @@ export function parseMutableDelta(value: unknown): MutableDelta {
 
 export function parseMemoryDelta(value: unknown): MemoryDelta {
   return MemoryDeltaSchema.parse(value);
+}
+
+export function parseGraphDelta(value: unknown): GraphDelta {
+  return GraphDeltaSchema.parse(value);
 }
 
 /** The LOCKED memory embedding dimension (gemini-embedding-2, Matryoshka 1536). */

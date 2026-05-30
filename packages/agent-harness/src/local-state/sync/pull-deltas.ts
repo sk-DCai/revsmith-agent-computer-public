@@ -21,6 +21,7 @@ import { type Result, err, ok } from "neverthrow";
 import type { HarnessError } from "../../runtime/errors.js";
 import {
   type ApplyDeltaRow,
+  type GraphSyncFields,
   type LocalSyncStore,
   type SyncFamily,
   syncCursorScopeKey,
@@ -125,6 +126,23 @@ function toApplyRow(delta: MutableDelta, scopeId: string): ApplyDeltaRow {
       },
     };
   }
+  if (delta.family === "graph") {
+    // The entity graph mirrors four ORG-shared tables (Scope model LOCKED). The
+    // kind-specific structural fields ride in the payload (the server builds it
+    // weight-stripped per the derived-counter rule; `weight` is read locally
+    // from the payload for ranking only — never authoritative client state).
+    return {
+      family: "graph",
+      entityId: delta.entityRowId,
+      scopeKey: scopeId,
+      orgId: delta.orgId,
+      rev: delta.rev,
+      deletedAt: delta.deletedAt,
+      requestId: delta.requestId,
+      payload: delta.payload,
+      graph: graphFieldsFromPayload(delta.kind, delta.payload),
+    };
+  }
   return {
     family: "schedule",
     entityId: delta.scheduleId,
@@ -135,6 +153,72 @@ function toApplyRow(delta: MutableDelta, scopeId: string): ApplyDeltaRow {
     requestId: delta.requestId,
     payload: delta.payload,
   };
+}
+
+// Extract `GraphSyncFields` from a graph delta payload. Defensive reads (the
+// payload is an opaque record at the boundary); missing fields fall back to safe
+// defaults so a malformed row never crashes the apply. `weight` is read from the
+// payload for local ranking (server-derived; not a last-write field).
+function graphFieldsFromPayload(
+  kind: "entity" | "link" | "relation" | "lookup",
+  payload: Readonly<Record<string, unknown>>,
+): GraphSyncFields {
+  const str = (k: string): string | undefined =>
+    typeof payload[k] === "string" ? (payload[k] as string) : undefined;
+  const num = (k: string): number | undefined =>
+    typeof payload[k] === "number" ? (payload[k] as number) : undefined;
+  const strArr = (k: string): string[] =>
+    Array.isArray(payload[k])
+      ? (payload[k] as unknown[]).filter((v): v is string => typeof v === "string")
+      : [];
+  if (kind === "entity") {
+    const meta = payload.metadata;
+    return {
+      kind,
+      type: str("type"),
+      name: str("name"),
+      normalizedName: str("normalizedName"),
+      aliases: strArr("aliases"),
+      metadata:
+        meta && typeof meta === "object"
+          ? (meta as Record<string, string>)
+          : null,
+    };
+  }
+  if (kind === "link") {
+    return {
+      kind,
+      memoryId: str("memoryId"),
+      entityId: str("entityId"),
+      relation: str("relation"),
+      weight: num("weight") ?? 0,
+    };
+  }
+  if (kind === "relation") {
+    return {
+      kind,
+      fromEntityId: str("fromEntityId"),
+      toEntityId: str("toEntityId"),
+      relation: str("relation"),
+      weight: num("weight") ?? 0,
+      sourceMessageIds: strArr("sourceMessageIds"),
+      stale: payload.stale === true,
+    };
+  }
+  // lookup
+  const entries = Array.isArray(payload.entries)
+    ? (payload.entries as unknown[])
+        .map((e) => {
+          if (typeof e !== "object" || e === null) return null;
+          const r = e as Record<string, unknown>;
+          if (typeof r.memoryId !== "string" || typeof r.weight !== "number") {
+            return null;
+          }
+          return { memoryId: r.memoryId, weight: r.weight };
+        })
+        .filter((e): e is { memoryId: string; weight: number } => e !== null)
+    : [];
+  return { kind, entries };
 }
 
 /**

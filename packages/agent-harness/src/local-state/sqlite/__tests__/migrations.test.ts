@@ -492,8 +492,12 @@ describe("runMigrations", () => {
       }
       expect(tableNames(upToV4)).not.toContain("task_digest_drafts");
 
+      // All migrations after v4 are pending (v5 task digests + v6 entity
+      // graph). Use the count so adding a later migration does not break this.
       const applied = runMigrations(upToV4);
-      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(applied.isOk() && applied.value.applied).toBe(
+        MIGRATIONS.length - 4,
+      );
       expect(tableNames(upToV4)).toContain("task_digest_drafts");
       expect(tableNames(upToV4)).toContain("digest_jobs");
 
