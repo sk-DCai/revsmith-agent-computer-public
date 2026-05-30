@@ -32,6 +32,10 @@ export const agentHostIpcMethods = {
   createResultRef: "agentHost.createResultRef",
   promoteResultRef: "agentHost.promoteResultRef",
   flushProjection: "agentHost.flushProjection",
+  // P1 (message-persistence rebuild): renderer reads the transcript from the
+  // local SQLite `messages` read model through this method (contract §3 — the
+  // desktop never renders directly from Convex).
+  listLocalMessages: "localMessages.listByConversation",
 } as const;
 
 export type AgentHostIpcMethod =
@@ -537,4 +541,80 @@ export function parseAgentHostFlushProjectionResponse(
   value: unknown,
 ): AgentHostFlushProjectionResponse {
   return agentHostFlushProjectionResponseSchema.parse(value);
+}
+
+// localMessages.listByConversation ------------------------------------------
+//
+// P1 (message-persistence rebuild). The renderer asks the agent-host for the
+// finalized transcript of a conversation; the agent-host reads its local SQLite
+// `LocalMessageStore.listByConversation` and returns the rows. The renderer
+// overlays the in-memory live stream for the part currently streaming (contract
+// §3); finalized history comes from this IPC.
+//
+// Boundary note: `capability-protocol` has `allowed: []` (dependency-cruiser),
+// so the message-row shape is mirrored here locally rather than imported from
+// `@revsmith/agent-harness` (`LocalMessageRowSchema`). The agent-host re-derives
+// these rows from the harness store, which is the harness schema's owner. Keep
+// the two shapes in sync.
+
+export const agentHostListLocalMessagesRequestSchema = z.object({
+  conversationId: z.string().min(1).max(256),
+});
+
+export type AgentHostListLocalMessagesRequest = z.infer<
+  typeof agentHostListLocalMessagesRequestSchema
+>;
+
+// `uiParts` is the sanitized AI SDK `UIMessage.parts` array — opaque/open at the
+// IPC boundary (the AI SDK part union is provider-extensible; the renderer's
+// agent-ui timeline narrows per-part). We validate it as an array of unknown.
+export const localMessageRowSchema = z.object({
+  messageId: z.string().min(1),
+  conversationId: z.string().min(1),
+  orgId: z.string().min(1),
+  employeeId: z.string().nullable(),
+  taskId: z.string().nullable(),
+  agentRunId: z.string().nullable(),
+  role: z.enum(["system", "user", "assistant"]),
+  kind: z.string().min(1),
+  channel: z.string().min(1),
+  content: z.string(),
+  uiParts: z.array(z.unknown()),
+  requestId: z.string().nullable(),
+  externalMessageId: z.string().nullable(),
+  commitSeq: z.number().int().nullable(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+
+export type LocalMessageRowDto = z.infer<typeof localMessageRowSchema>;
+
+export const agentHostListLocalMessagesResponseSchema = z.discriminatedUnion(
+  "ok",
+  [
+    z.object({
+      ok: z.literal(true),
+      messages: z.array(localMessageRowSchema),
+    }),
+    z.object({
+      ok: z.literal(false),
+      error: ipcErrorSchema,
+    }),
+  ],
+);
+
+export type AgentHostListLocalMessagesResponse = z.infer<
+  typeof agentHostListLocalMessagesResponseSchema
+>;
+
+export function parseAgentHostListLocalMessagesRequest(
+  value: unknown,
+): AgentHostListLocalMessagesRequest {
+  return agentHostListLocalMessagesRequestSchema.parse(value);
+}
+
+export function parseAgentHostListLocalMessagesResponse(
+  value: unknown,
+): AgentHostListLocalMessagesResponse {
+  return agentHostListLocalMessagesResponseSchema.parse(value);
 }

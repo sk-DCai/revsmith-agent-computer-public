@@ -25,8 +25,10 @@ import {
   type RetentionPolicy,
   type RetentionRunnerPort,
 } from "./retention.js";
+import type { LocalMessageStore } from "./local-message-store.js";
 import { LOCAL_STATE_SCHEMA_VERSION, runMigrations } from "./sqlite/migrations/index.js";
 import { createSqliteEventLedger } from "./sqlite/sqlite-event-ledger.js";
+import { createSqliteMessageStore } from "./sqlite/sqlite-message-store.js";
 import { createSqlitePreviewCache } from "./sqlite/sqlite-preview-cache.js";
 import { createSqliteProjectionQueue } from "./sqlite/sqlite-projection-queue.js";
 import { createSqliteRefStore } from "./sqlite/sqlite-ref-store.js";
@@ -83,6 +85,12 @@ export interface LocalStatePort {
   readonly previewCache: PreviewCachePort;
   readonly replaySnapshots: ReplaySnapshotPort;
   readonly projectionQueue: ProjectionQueuePort;
+  /**
+   * P1 (message-persistence rebuild): the local SQLite `messages` read model.
+   * The desktop renders the transcript from here (contract §3); the desktop run
+   * path writes finalized parts to it at part boundaries (§4).
+   */
+  readonly messageStore: LocalMessageStore;
 }
 
 // === Phase 05 Chunk 6: SQLite aggregator factory ===========================
@@ -193,6 +201,11 @@ export function createSqliteLocalState(
   const ledger = createSqliteEventLedger({ store });
   const replaySnapshots = createSqliteReplaySnapshots({ store });
   const projectionQueue = createSqliteProjectionQueue({ store });
+  // P1: the messages read model writes plaintext (sanitized uiParts, no raw
+  // local-tool bytes — `@revsmith/shared` `sanitizeUiParts` redacts those at the
+  // persist edge). It does NOT take the body-encryption adapter (which applies
+  // to result-ref bodies + preview cache only, DP-05-c).
+  const messageStore = createSqliteMessageStore({ store });
 
   const port: SqliteLocalState = {
     ledger,
@@ -200,6 +213,7 @@ export function createSqliteLocalState(
     previewCache,
     replaySnapshots,
     projectionQueue,
+    messageStore,
     close(): void {
       // `createSqliteStore` keeps its own `closed` flag - double-close is a
       // no-op there - so we forward unconditionally.

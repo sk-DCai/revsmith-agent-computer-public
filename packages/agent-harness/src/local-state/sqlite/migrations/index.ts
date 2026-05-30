@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 1;
+export const LOCAL_STATE_SCHEMA_VERSION = 2;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -112,15 +112,52 @@ CREATE INDEX idx_shell_logs_run ON shell_logs(agent_run_id, seq);
 CREATE INDEX idx_shell_logs_created_at ON shell_logs(created_at);
 `;
 
+// P1 (message-persistence rebuild): SQLite `messages` read model. This const is
+// the runtime DDL the migration runner applies for version 2; it is kept
+// byte-identical to the DDL in `0002_messages.sql` (same convention 0001 follows
+// with INITIAL_SCHEMA_SQL — the package ships TS source, not bundled .sql files,
+// so the runner cannot read the .sql at runtime).
+//
+// Subset of the Convex `messages` shape (contract §6). Insert-only / UPSERT —
+// messages are immutable, so NO `rev` and NO tombstone columns (P3 adds those
+// for mutable entities). `commit_seq` is nullable; P2 populates it.
+const MESSAGES_SCHEMA_SQL = `
+CREATE TABLE messages (
+  message_id          TEXT PRIMARY KEY,
+  conversation_id     TEXT    NOT NULL,
+  org_id              TEXT    NOT NULL,
+  employee_id         TEXT,
+  task_id             TEXT,
+  agent_run_id        TEXT,
+  role                TEXT    NOT NULL,
+  kind                TEXT    NOT NULL,
+  channel             TEXT    NOT NULL DEFAULT 'dashboard',
+  content             TEXT    NOT NULL,
+  ui_parts_json       TEXT    NOT NULL,
+  request_id          TEXT,
+  external_message_id TEXT,
+  commit_seq          INTEGER,
+  created_at          TEXT    NOT NULL,
+  updated_at          TEXT    NOT NULL
+);
+CREATE INDEX idx_messages_conversation ON messages(conversation_id, created_at);
+CREATE UNIQUE INDEX idx_messages_conv_request ON messages(conversation_id, request_id)
+  WHERE request_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_messages_conv_external ON messages(conversation_id, external_message_id)
+  WHERE external_message_id IS NOT NULL;
+CREATE INDEX idx_messages_run ON messages(agent_run_id, commit_seq);
+`;
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
- *   2. Append `{ version: N, name, sql: loadSql(...) }` here.
+ *   2. Append `{ version: N, name, sql: <inline const> }` here.
  *   3. Bump LOCAL_STATE_SCHEMA_VERSION.
  * Never reorder, never remove an entry.
  */
 export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
+  { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

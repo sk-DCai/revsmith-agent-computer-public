@@ -110,6 +110,9 @@ export {
   agentHostPromoteResultRefResponseSchema,
   agentHostFlushProjectionRequestSchema,
   agentHostFlushProjectionResponseSchema,
+  agentHostListLocalMessagesRequestSchema,
+  agentHostListLocalMessagesResponseSchema,
+  localMessageRowSchema,
   parseAgentHostStartRunRequest,
   parseAgentHostStartRunResponse,
   parseAgentHostCancelRunRequest,
@@ -126,6 +129,8 @@ export {
   parseAgentHostPromoteResultRefResponse,
   parseAgentHostFlushProjectionRequest,
   parseAgentHostFlushProjectionResponse,
+  parseAgentHostListLocalMessagesRequest,
+  parseAgentHostListLocalMessagesResponse,
   type AgentHostIpcMethod,
   type WorkspaceGrant,
   type ResultRefStorage,
@@ -145,6 +150,9 @@ export {
   type AgentHostPromoteResultRefResponse,
   type AgentHostFlushProjectionRequest,
   type AgentHostFlushProjectionResponse,
+  type AgentHostListLocalMessagesRequest,
+  type AgentHostListLocalMessagesResponse,
+  type LocalMessageRowDto,
 } from "./agent-host-ipc.js";
 
 export {

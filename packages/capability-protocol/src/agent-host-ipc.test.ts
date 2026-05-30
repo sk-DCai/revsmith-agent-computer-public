@@ -11,6 +11,11 @@ import {
   agentHostFlushProjectionRequestSchema,
   agentHostFlushProjectionResponseSchema,
   agentHostIpcMethods,
+  agentHostListLocalMessagesRequestSchema,
+  agentHostListLocalMessagesResponseSchema,
+  localMessageRowSchema,
+  parseAgentHostListLocalMessagesRequest,
+  parseAgentHostListLocalMessagesResponse,
   agentHostPromoteResultRefRequestSchema,
   agentHostPromoteResultRefResponseSchema,
   agentHostReadVfsRequestSchema,
@@ -566,5 +571,96 @@ describe("agentHostFlushProjectionRequestSchema", () => {
         retryAfterMs: 1500,
       }).success,
     ).toBe(true);
+  });
+});
+
+// P1 (message-persistence rebuild) — localMessages.listByConversation
+describe("agentHostListLocalMessages schemas", () => {
+  it("registers the dot.case method name", () => {
+    expect(agentHostIpcMethods.listLocalMessages).toBe(
+      "localMessages.listByConversation",
+    );
+  });
+
+  it("accepts a valid request and rejects an empty conversationId", () => {
+    expect(
+      agentHostListLocalMessagesRequestSchema.safeParse({
+        conversationId: "conv_1",
+      }).success,
+    ).toBe(true);
+    expect(
+      agentHostListLocalMessagesRequestSchema.safeParse({ conversationId: "" })
+        .success,
+    ).toBe(false);
+    expect(
+      agentHostListLocalMessagesRequestSchema.safeParse({}).success,
+    ).toBe(false);
+  });
+
+  it("accepts a well-formed success response with rows", () => {
+    const parsed = agentHostListLocalMessagesResponseSchema.safeParse({
+      ok: true,
+      messages: [
+        {
+          messageId: "m_1",
+          conversationId: "conv_1",
+          orgId: "org_1",
+          employeeId: null,
+          taskId: null,
+          agentRunId: "run_1",
+          role: "assistant",
+          kind: "chat",
+          channel: "dashboard",
+          content: "hi",
+          uiParts: [{ type: "text", text: "hi" }],
+          requestId: "ui:m_1",
+          externalMessageId: null,
+          commitSeq: null,
+          createdAt: "2026-05-30T00:00:00.000Z",
+          updatedAt: "2026-05-30T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects a row with a role outside the union", () => {
+    const parsed = localMessageRowSchema.safeParse({
+      messageId: "m_1",
+      conversationId: "conv_1",
+      orgId: "org_1",
+      employeeId: null,
+      taskId: null,
+      agentRunId: null,
+      role: "bogus",
+      kind: "chat",
+      channel: "dashboard",
+      content: "x",
+      uiParts: [],
+      requestId: null,
+      externalMessageId: null,
+      commitSeq: null,
+      createdAt: "2026-05-30T00:00:00.000Z",
+      updatedAt: "2026-05-30T00:00:00.000Z",
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("accepts an error response", () => {
+    expect(
+      agentHostListLocalMessagesResponseSchema.safeParse({
+        ok: false,
+        error: { kind: "tool_error", message: "boom" },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("round-trips through the parse helpers", () => {
+    expect(
+      parseAgentHostListLocalMessagesRequest({ conversationId: "conv_1" }),
+    ).toEqual({ conversationId: "conv_1" });
+    expect(
+      parseAgentHostListLocalMessagesResponse({ ok: true, messages: [] }),
+    ).toEqual({ ok: true, messages: [] });
   });
 });

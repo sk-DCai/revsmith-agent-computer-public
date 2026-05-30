@@ -447,6 +447,20 @@ export {
   type ReplaySnapshotValue,
 } from "./local-state/local-state-port.js";
 
+// Local State — messages read model (P1)
+export {
+  type LocalMessageRole,
+  LocalMessageRoleSchema,
+  type LocalMessageRow,
+  LocalMessageRowSchema,
+  type LocalMessageStore,
+  type UpsertFinalizedMessageInput,
+} from "./local-state/local-message-store.js";
+export {
+  type CreateSqliteMessageStoreOptions,
+  createSqliteMessageStore,
+} from "./local-state/sqlite/sqlite-message-store.js";
+
 // Local State — SQLite implementations (Phase 05)
 export {
   closeSqliteLocalState,

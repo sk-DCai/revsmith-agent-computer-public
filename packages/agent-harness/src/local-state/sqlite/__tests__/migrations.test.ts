@@ -130,6 +130,80 @@ describe("runMigrations", () => {
       expect(LOCAL_STATE_SCHEMA_VERSION).toBe(last.version);
     }
   });
+
+  // P1 (message-persistence rebuild): migration v2 adds the `messages` read
+  // model. It must apply cleanly on a v1 DB and be idempotent.
+  it("creates the v2 `messages` table", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      expect(tableNames(store)).toContain("messages");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("applies v2 on a DB that already has v1, then is idempotent", () => {
+    // Simulate a DB that only has v1 applied (the state before this phase): run
+    // ONLY migration 1, then run the full migration set and assert exactly the
+    // pending v2 migration applies.
+    const v1Only = freshStore();
+    const onlyV1 = MIGRATIONS.filter((m) => m.version === 1);
+    expect(onlyV1.length).toBe(1);
+    try {
+      // Apply v1 by hand using the same transaction shape runMigrations uses.
+      v1Only.exec(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
+          ") WITHOUT ROWID;",
+      );
+      const v1 = onlyV1[0];
+      if (!v1) throw new Error("v1 migration missing");
+      v1Only.transaction((tx) => {
+        tx.exec(v1.sql);
+        tx.prepare(
+          "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+        ).run(v1.version, new Date().toISOString());
+      });
+      // `messages` does not exist yet (it is a v2 table).
+      expect(tableNames(v1Only)).not.toContain("messages");
+
+      // Now run the full migration set: exactly the pending v2 migration applies.
+      const applied = runMigrations(v1Only);
+      expect(applied.isOk() && applied.value.applied).toBe(MIGRATIONS.length - 1);
+      expect(tableNames(v1Only)).toContain("messages");
+
+      // Re-running applies zero further migrations.
+      const rerun = runMigrations(v1Only);
+      expect(rerun.isOk() && rerun.value.applied).toBe(0);
+    } finally {
+      v1Only.close();
+    }
+  });
+
+  it("creates the messages dedupe indexes", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const indexes = store
+        .prepare<[], { name: string }>(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='messages' ORDER BY name",
+        )
+        .all()
+        .map((r) => r.name);
+      for (const expected of [
+        "idx_messages_conv_external",
+        "idx_messages_conv_request",
+        "idx_messages_conversation",
+        "idx_messages_run",
+      ]) {
+        expect(indexes).toContain(expected);
+      }
+    } finally {
+      store.close();
+    }
+  });
 });
 
 describe("toStorageHarnessError (mapping table)", () => {
