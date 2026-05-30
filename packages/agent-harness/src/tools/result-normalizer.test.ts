@@ -44,6 +44,8 @@ function descriptorMetadata() {
     description: "test",
     approvalRef: "approval:default",
     runtimeLocation: "workflow_step",
+    toolClass: "local_compute",
+    accessMode: "read",
     display: { title: "x", category: "x", cardKind: "x" },
     resultPolicy: { inlinePreferred: true, redactionRules: [] },
     inputSchema: z.unknown(),

@@ -281,6 +281,10 @@ export {
 export {
   type BuildToolDescriptorArgs,
   buildToolDescriptor,
+  type ToolAccessMode,
+  ToolAccessModeSchema,
+  type ToolClass,
+  ToolClassSchema,
   type ToolDescriptor,
   type ToolDescriptorMetadata,
   ToolDescriptorSchema,
@@ -460,6 +464,27 @@ export {
   type CreateSqliteMessageStoreOptions,
   createSqliteMessageStore,
 } from "./local-state/sqlite/sqlite-message-store.js";
+
+// Local State — task-digest draft + job store (P6 two-phase flow)
+export {
+  type DigestJobRow,
+  type DigestJobStatus,
+  DigestJobStatusSchema,
+  MAX_DIGEST_JOB_ATTEMPTS,
+  type MarkDigestJobInput,
+  type QueueDigestJobInput,
+  type TaskDigestDraft,
+  type TaskDigestDraftInput,
+  TaskDigestDraftInputSchema,
+  type TaskDigestDraftRow,
+  type TaskDigestOutcome,
+  TaskDigestOutcomeSchema,
+  type TaskDigestStore,
+} from "./local-state/task-digest-store.js";
+export {
+  type CreateSqliteTaskDigestStoreOptions,
+  createSqliteTaskDigestStore,
+} from "./local-state/sqlite/sqlite-task-digest-store.js";
 
 // Local State — mutable-entity delta sync store (P3)
 export {

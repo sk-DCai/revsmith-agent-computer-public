@@ -6,7 +6,7 @@ import {
 } from "@revsmith/agent-harness";
 import { describe, expect, it } from "vitest";
 import type { ProjectionContext } from "../../projection/projection-writer-port.js";
-import { createExplicitOnlyPromotionPolicy } from "../policies/explicit-only.js";
+import { createSignalDrivenPromotionPolicy } from "../policies/signal-driven.js";
 import type { PromotedTaskDraft } from "../promoted-task-draft.js";
 import {
   handlePromotionRequest,
@@ -74,7 +74,7 @@ async function drainQueue(
 describe("handlePromotionRequest", () => {
   it("enqueues a task_or_project item and returns promoted outcome on explicit reason", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
       event: baseEvent,
@@ -109,14 +109,20 @@ describe("handlePromotionRequest", () => {
     });
   });
 
-  it("returns deferred and does not enqueue on non-explicit reason", async () => {
+  it("returns deferred and does not enqueue on a lone local_compute tool call", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
       event: {
         ...baseEvent,
-        candidate: { ...baseCandidate, reason: "todos_completed" },
+        candidate: {
+          ...baseCandidate,
+          reason: "tool_call",
+          toolName: "result_read",
+          toolClass: "local_compute",
+          accessMode: "read",
+        },
       },
       policy,
       queue,
@@ -127,7 +133,7 @@ describe("handlePromotionRequest", () => {
     if (!result.ok) return;
     expect(result.value.outcome).toBe("deferred");
     if (result.value.outcome !== "deferred") return;
-    expect(result.value.reason).toMatch(/todos_completed/);
+    expect(result.value.reason).toMatch(/local_compute/);
 
     const items = await drainQueue(queue);
     expect(items).toHaveLength(0);
@@ -135,7 +141,7 @@ describe("handlePromotionRequest", () => {
 
   it("is idempotent on (agentRunId, todoId): second promote yields the same key", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
 
     const first = await handlePromotionRequest({
       event: baseEvent,
@@ -168,7 +174,7 @@ describe("handlePromotionRequest", () => {
 
   it("derives a stable key from candidateTitle when todoId is absent", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
     const candidate: PromotionEvaluationInput = {
       ...baseCandidate,
       todoId: undefined,
@@ -199,7 +205,7 @@ describe("handlePromotionRequest", () => {
 
   it("rejects an event whose candidate identity does not match the context", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
       event: {
@@ -218,7 +224,7 @@ describe("handlePromotionRequest", () => {
 
   it("rejects a malformed event payload via Zod boundary parse", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
       event: { not: "an event" },
@@ -281,7 +287,7 @@ describe("handlePromotionRequest", () => {
 
   it("uses idFactory when provided", async () => {
     const queue = createInMemoryProjectionQueue();
-    const policy = createExplicitOnlyPromotionPolicy();
+    const policy = createSignalDrivenPromotionPolicy();
     let calls = 0;
     const idFactory = () => {
       calls += 1;

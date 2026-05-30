@@ -379,6 +379,7 @@ export {
 } from "./task-promotion/promoted-task-draft.js";
 
 export {
+  createDefaultPromotionPolicy,
   PromotionDecisionSchema,
   PromotionEvaluationInputSchema,
   PromotionReasonSchema,
@@ -388,7 +389,29 @@ export {
   type TaskPromotionPolicy,
 } from "./task-promotion/task-promotion-policy.js";
 
-export { createExplicitOnlyPromotionPolicy } from "./task-promotion/policies/explicit-only.js";
+export {
+  createSignalDrivenPromotionPolicy,
+  signalQualifies,
+  SIGNAL_DRIVEN_POLICY_VERSION,
+} from "./task-promotion/policies/signal-driven.js";
+
+export {
+  CandidateLifecycle,
+  type CandidateLifecycleCallbacks,
+  type CandidateLifecycleDeps,
+  type CandidateState,
+  type CandidateTask,
+  type CloseOutcome,
+  type ObserveOutcome,
+  type StartCandidateArgs,
+} from "./task-promotion/candidate-lifecycle.js";
+
+export {
+  type BoundaryAction,
+  type BoundaryDecision,
+  type DetectBoundaryArgs,
+  detectTaskBoundary,
+} from "./task-promotion/boundary-detection.js";
 
 export {
   handlePromotionRequest,

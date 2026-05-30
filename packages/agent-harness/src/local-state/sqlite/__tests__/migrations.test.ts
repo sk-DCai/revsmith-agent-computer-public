@@ -390,6 +390,120 @@ describe("runMigrations", () => {
     }
   });
 
+  // P6 (task digests): migration v5 adds the SQLite-local two-phase digest
+  // tables (`task_digest_drafts` + `digest_jobs`).
+  it("creates the v5 task_digest_drafts + digest_jobs tables", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      const tables = tableNames(store);
+      expect(tables).toContain("task_digest_drafts");
+      expect(tables).toContain("digest_jobs");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v5 task_digest_drafts carries the structural-draft columns", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const cols = store
+        .prepare<[], { name: string }>("PRAGMA table_info(task_digest_drafts)")
+        .all()
+        .map((r) => r.name);
+      for (const expected of [
+        "task_id",
+        "conversation_id",
+        "trigger_type",
+        "started_at",
+        "ended_at",
+        "outcome",
+        "apps_json",
+        "entities_json",
+        "artifacts_json",
+        "created_at",
+      ]) {
+        expect(cols).toContain(expected);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v5 digest_jobs carries the bounded-retry status columns", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const cols = store
+        .prepare<[], { name: string }>("PRAGMA table_info(digest_jobs)")
+        .all()
+        .map((r) => r.name);
+      for (const expected of [
+        "job_id",
+        "task_id",
+        "status",
+        "attempts",
+        "last_error",
+        "updated_at",
+      ]) {
+        expect(cols).toContain(expected);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v5 creates the digest_jobs status + task indexes", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const indexes = store
+        .prepare<[], { name: string }>(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='digest_jobs' ORDER BY name",
+        )
+        .all()
+        .map((r) => r.name);
+      expect(indexes).toContain("idx_digest_jobs_status");
+      expect(indexes).toContain("idx_digest_jobs_task");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("applies v5 on a DB that already has v1..v4, then is idempotent", () => {
+    const upToV4 = freshStore();
+    const v1ToV4 = MIGRATIONS.filter((m) => m.version <= 4);
+    expect(v1ToV4.length).toBe(4);
+    try {
+      upToV4.exec(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
+          ") WITHOUT ROWID;",
+      );
+      for (const m of v1ToV4) {
+        upToV4.transaction((tx) => {
+          tx.exec(m.sql);
+          tx.prepare(
+            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+          ).run(m.version, new Date().toISOString());
+        });
+      }
+      expect(tableNames(upToV4)).not.toContain("task_digest_drafts");
+
+      const applied = runMigrations(upToV4);
+      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(tableNames(upToV4)).toContain("task_digest_drafts");
+      expect(tableNames(upToV4)).toContain("digest_jobs");
+
+      const rerun = runMigrations(upToV4);
+      expect(rerun.isOk() && rerun.value.applied).toBe(0);
+    } finally {
+      upToV4.close();
+    }
+  });
+
   it("applies v4 on a DB that already has v1+v2+v3, then is idempotent", () => {
     const upToV3 = freshStore();
     const v1v2v3 = MIGRATIONS.filter((m) => m.version <= 3);
@@ -410,8 +524,12 @@ describe("runMigrations", () => {
       }
       expect(tableNames(upToV3)).not.toContain("memory_items");
 
+      // All migrations after v3 are pending (v4 memory mirror + v5 task
+      // digests). Use the count so adding a later migration does not break this.
       const applied = runMigrations(upToV3);
-      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(applied.isOk() && applied.value.applied).toBe(
+        MIGRATIONS.length - 3,
+      );
       expect(tableNames(upToV3)).toContain("memory_items");
       expect(tableNames(upToV3)).toContain("memory_fts");
 

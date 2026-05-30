@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 4;
+export const LOCAL_STATE_SCHEMA_VERSION = 5;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -296,6 +296,40 @@ export function ensureMemoryVecTable(store: SqliteStore): boolean {
   }
 }
 
+// P6 (task system: signal-driven promotion + task digests): SQLite-local
+// two-phase digest flow. `task_digest_drafts` is the STRUCTURAL draft written
+// at task.endedAt (no LLM → immediate local UI record). `digest_jobs` is the
+// fill-job status table (queued | running | failed | done) with BOUNDED retry
+// `attempts`. A failed/permanently-failing fill leaves the draft + a `failed`
+// job here and NEVER writes a partial Convex digest (memory-and-tasks.md "Task
+// digests (LOCKED — final-only)"). Kept byte-identical to the CREATE statements
+// in `0005_task_digests.sql` (the package ships TS source, not bundled .sql).
+const TASK_DIGESTS_SCHEMA_SQL = `
+CREATE TABLE task_digest_drafts (
+  task_id         TEXT PRIMARY KEY,
+  conversation_id TEXT,
+  trigger_type    TEXT,
+  started_at      TEXT,
+  ended_at        TEXT,
+  outcome         TEXT,
+  apps_json       TEXT,
+  entities_json   TEXT,
+  artifacts_json  TEXT,
+  created_at      TEXT NOT NULL
+);
+
+CREATE TABLE digest_jobs (
+  job_id     TEXT PRIMARY KEY,
+  task_id    TEXT    NOT NULL,
+  status     TEXT    NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated_at TEXT    NOT NULL
+);
+CREATE INDEX idx_digest_jobs_status ON digest_jobs(status, updated_at);
+CREATE INDEX idx_digest_jobs_task ON digest_jobs(task_id);
+`;
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
@@ -308,6 +342,7 @@ export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
   { version: 3, name: "sync_mirror", sql: SYNC_MIRROR_SCHEMA_SQL },
   { version: 4, name: "memory_mirror", sql: MEMORY_MIRROR_SCHEMA_SQL },
+  { version: 5, name: "task_digests", sql: TASK_DIGESTS_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

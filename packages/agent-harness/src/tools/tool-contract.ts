@@ -23,6 +23,34 @@ export const ToolRuntimeLocationSchema = z.enum([
 
 export type ToolRuntimeLocation = z.infer<typeof ToolRuntimeLocationSchema>;
 
+// P6 (signal-driven task promotion): the promotion class of a tool. The
+// runtime promotes a candidate task on the FIRST tool call whose `toolClass`
+// is `external` or `workspace` (read OR write — see memory-and-tasks.md
+// "The read-only decision (LOCKED)"). `local_compute` is NEVER itself a
+// promotion signal. This classification lives in the REGISTRY (set at
+// descriptor construction in `packages/capabilities`), not at the call site —
+// promotion must not reintroduce agent-style judgement on the hot path.
+//
+//   external      — a SaaS / remote surface (Composio, MCP).
+//   workspace     — the user's workspace (file tools, shell, anything that
+//                   touches the granted local workspace).
+//   local_compute — pure in-process compute with no external/workspace reach
+//                   (calculator-style, result-ref read-back, context compaction,
+//                   meta tool_search/tool_load).
+export const ToolClassSchema = z.enum(["external", "workspace", "local_compute"]);
+
+export type ToolClass = z.infer<typeof ToolClassSchema>;
+
+// P6: read vs write. Informed by the existing Convex `toolLabel`
+// (`read | write_edit | destructive`): `read` maps to `read`; both
+// `write_edit` and `destructive` map to `write`. We do NOT invent a second
+// risk axis — `accessMode` is purely the read/write bit the promotion
+// `promotionMetadata` records. Read and write both promote when the class is
+// external/workspace.
+export const ToolAccessModeSchema = z.enum(["read", "write"]);
+
+export type ToolAccessMode = z.infer<typeof ToolAccessModeSchema>;
+
 export const ToolDisplayMetadataSchema = z.object({
   title: z.string().min(1).max(120),
   category: z.string().min(1).max(64),
@@ -53,6 +81,12 @@ export const ToolDescriptorSchema = z.object({
   description: z.string().min(1).max(2000),
   approvalRef: z.string().min(1).max(128),
   runtimeLocation: ToolRuntimeLocationSchema,
+  // P6: promotion classification (see ToolClassSchema / ToolAccessModeSchema).
+  // Required on EVERY descriptor — a missing classification silently
+  // under-fires task promotion, so the capabilities registry-completeness test
+  // asserts every registered tool carries both.
+  toolClass: ToolClassSchema,
+  accessMode: ToolAccessModeSchema,
   display: ToolDisplayMetadataSchema,
   resultPolicy: ToolResultPolicySchema,
 });
@@ -76,6 +110,8 @@ export interface BuildToolDescriptorArgs<TInput, TOutput> {
   readonly description: string;
   readonly approvalRef: string;
   readonly runtimeLocation: ToolRuntimeLocation;
+  readonly toolClass: ToolClass;
+  readonly accessMode: ToolAccessMode;
   readonly display: ToolDisplayMetadata;
   readonly resultPolicy: ToolResultPolicy;
   readonly inputSchema: z.ZodType<TInput>;
@@ -102,6 +138,8 @@ export function buildToolDescriptor<TInput, TOutput>(
     description: args.description,
     approvalRef: args.approvalRef,
     runtimeLocation: args.runtimeLocation,
+    toolClass: args.toolClass,
+    accessMode: args.accessMode,
     display: args.display,
     resultPolicy: args.resultPolicy,
   });
