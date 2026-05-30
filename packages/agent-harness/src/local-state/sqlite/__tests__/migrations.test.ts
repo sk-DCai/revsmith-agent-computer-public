@@ -204,6 +204,103 @@ describe("runMigrations", () => {
       store.close();
     }
   });
+
+  // P3 (mutable-entity delta sync): migration v3 adds the sync mirror tables
+  // (tasks/approvals/schedules) + the per-scope `sync_cursors` table.
+  it("creates the v3 sync mirror + cursor tables", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      const tables = tableNames(store);
+      for (const expected of [
+        "sync_tasks",
+        "sync_approvals",
+        "sync_schedules",
+        "sync_cursors",
+      ]) {
+        expect(tables).toContain(expected);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v3 mirror tables carry rev + deleted_at columns (mutable-entity sync fields)", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      for (const table of ["sync_tasks", "sync_approvals", "sync_schedules"]) {
+        const cols = store
+          .prepare<[], { name: string }>(`PRAGMA table_info(${table})`)
+          .all()
+          .map((r) => r.name);
+        expect(cols).toContain("rev");
+        expect(cols).toContain("deleted_at");
+        expect(cols).toContain("payload_json");
+        expect(cols).toContain("request_id");
+        // Derived counters are NEVER columns (server-recomputed, never synced).
+        expect(cols).not.toContain("approval_count");
+        expect(cols).not.toContain("pending_approval_count");
+        expect(cols).not.toContain("sub_task_count");
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v3 sync_cursors carries scope_key PK + last_rev + last_seq", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const cols = store
+        .prepare<[], { name: string; pk: number }>("PRAGMA table_info(sync_cursors)")
+        .all();
+      const names = cols.map((c) => c.name);
+      expect(names).toContain("scope_key");
+      expect(names).toContain("last_rev");
+      expect(names).toContain("last_seq");
+      const pkCol = cols.find((c) => c.pk === 1);
+      expect(pkCol?.name).toBe("scope_key");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("applies v3 on a DB that already has v1+v2, then is idempotent", () => {
+    // Simulate a DB at v2 (state before this phase): apply only v1+v2 by hand,
+    // then run the full set and assert exactly the pending v3 migration applies.
+    const upToV2 = freshStore();
+    const v1v2 = MIGRATIONS.filter((m) => m.version <= 2);
+    expect(v1v2.length).toBe(2);
+    try {
+      upToV2.exec(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
+          ") WITHOUT ROWID;",
+      );
+      for (const m of v1v2) {
+        upToV2.transaction((tx) => {
+          tx.exec(m.sql);
+          tx.prepare(
+            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+          ).run(m.version, new Date().toISOString());
+        });
+      }
+      expect(tableNames(upToV2)).not.toContain("sync_tasks");
+
+      const applied = runMigrations(upToV2);
+      expect(applied.isOk() && applied.value.applied).toBe(1);
+      expect(tableNames(upToV2)).toContain("sync_tasks");
+      expect(tableNames(upToV2)).toContain("sync_cursors");
+
+      // Re-running applies zero further migrations (idempotent re-run).
+      const rerun = runMigrations(upToV2);
+      expect(rerun.isOk() && rerun.value.applied).toBe(0);
+    } finally {
+      upToV2.close();
+    }
+  });
 });
 
 describe("toStorageHarnessError (mapping table)", () => {

@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 2;
+export const LOCAL_STATE_SCHEMA_VERSION = 3;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -148,6 +148,74 @@ CREATE UNIQUE INDEX idx_messages_conv_external ON messages(conversation_id, exte
 CREATE INDEX idx_messages_run ON messages(agent_run_id, commit_seq);
 `;
 
+// P3 (mutable-entity delta sync): SQLite mirror tables for the user's own
+// conversations' tasks/approvals/schedules, plus the per-scope `sync_cursors`.
+// Unlike `messages` (insert-only, v2) these carry `rev` + `deleted_at` so the
+// delta apply rule can resolve last-write-by-rev and propagate tombstones
+// (contract §5). Kept byte-identical to `0003_sync_mirror.sql` (same convention
+// the v1/v2 consts follow — the package ships TS source, not bundled .sql).
+//
+// Derived counters (approvalCount / pendingApprovalCount / subTaskCount) are
+// deliberately NOT columns: they are server-recomputed projections, never
+// synced (contract §5). `request_id` is the echo-dedupe key for local-origin
+// rows pushed up then pulled back through Convex.
+const SYNC_MIRROR_SCHEMA_SQL = `
+CREATE TABLE sync_tasks (
+  task_id         TEXT PRIMARY KEY,
+  conversation_id TEXT    NOT NULL,
+  org_id          TEXT    NOT NULL,
+  status          TEXT    NOT NULL,
+  title           TEXT,
+  description     TEXT,
+  rev             INTEGER,
+  deleted_at      INTEGER,
+  payload_json    TEXT    NOT NULL,
+  request_id      TEXT,
+  updated_at      TEXT    NOT NULL
+);
+CREATE INDEX idx_sync_tasks_conv ON sync_tasks(conversation_id, updated_at);
+CREATE UNIQUE INDEX idx_sync_tasks_conv_request ON sync_tasks(conversation_id, request_id)
+  WHERE request_id IS NOT NULL;
+
+CREATE TABLE sync_approvals (
+  approval_id     TEXT PRIMARY KEY,
+  conversation_id TEXT    NOT NULL,
+  task_id         TEXT,
+  org_id          TEXT    NOT NULL,
+  status          TEXT    NOT NULL,
+  rev             INTEGER,
+  deleted_at      INTEGER,
+  payload_json    TEXT    NOT NULL,
+  request_id      TEXT,
+  updated_at      TEXT    NOT NULL
+);
+CREATE INDEX idx_sync_approvals_conv ON sync_approvals(conversation_id, updated_at);
+CREATE UNIQUE INDEX idx_sync_approvals_conv_request ON sync_approvals(conversation_id, request_id)
+  WHERE request_id IS NOT NULL;
+
+CREATE TABLE sync_schedules (
+  schedule_id     TEXT PRIMARY KEY,
+  employee_id     TEXT    NOT NULL,
+  org_id          TEXT    NOT NULL,
+  is_active       INTEGER NOT NULL,
+  rev             INTEGER,
+  deleted_at      INTEGER,
+  payload_json    TEXT    NOT NULL,
+  request_id      TEXT,
+  updated_at      TEXT    NOT NULL
+);
+CREATE INDEX idx_sync_schedules_emp ON sync_schedules(employee_id, updated_at);
+CREATE UNIQUE INDEX idx_sync_schedules_emp_request ON sync_schedules(employee_id, request_id)
+  WHERE request_id IS NOT NULL;
+
+CREATE TABLE sync_cursors (
+  scope_key   TEXT PRIMARY KEY,
+  last_rev    INTEGER,
+  last_seq    INTEGER,
+  updated_at  TEXT    NOT NULL
+);
+`;
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
@@ -158,6 +226,7 @@ CREATE INDEX idx_messages_run ON messages(agent_run_id, commit_seq);
 export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
+  { version: 3, name: "sync_mirror", sql: SYNC_MIRROR_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

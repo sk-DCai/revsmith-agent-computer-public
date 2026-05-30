@@ -461,6 +461,34 @@ export {
   createSqliteMessageStore,
 } from "./local-state/sqlite/sqlite-message-store.js";
 
+// Local State — mutable-entity delta sync store (P3)
+export {
+  type ApplyDeltaResult,
+  type ApplyDeltaRow,
+  type ApplyOutcome,
+  type LocalSyncRow,
+  LocalSyncRowSchema,
+  type LocalSyncStore,
+  type SetCursorInput,
+  type SyncCursorRecord,
+  SyncCursorSchema,
+  type SyncFamily,
+  SyncFamilySchema,
+  syncCursorScopeKey,
+  type UpsertLocalRow,
+} from "./local-state/sync/local-sync-store.js";
+export {
+  type CreateSqliteSyncStoreOptions,
+  createSqliteSyncStore,
+} from "./local-state/sync/sqlite/sqlite-sync-store.js";
+export {
+  type DeltaPage,
+  type DeltaSource,
+  type PullMutableFamilyArgs,
+  type PullMutableFamilyResult,
+  pullMutableFamily,
+} from "./local-state/sync/pull-deltas.js";
+
 // Local State — SQLite implementations (Phase 05)
 export {
   closeSqliteLocalState,

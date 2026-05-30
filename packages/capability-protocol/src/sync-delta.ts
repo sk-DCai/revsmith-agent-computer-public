@@ -1,0 +1,327 @@
+// Delta-sync DTO schemas (P3 — mutable-entity delta sync).
+//
+// These are the cross-runtime boundary shapes for the bidirectional delta sync
+// described in `docs/contracts/message-persistence-and-sync-contract.md` §5/§8.
+// Convex emits delta rows for the user's own conversations; the desktop pull
+// driver validates them here before applying into local SQLite (contract §6 —
+// Zod at every boundary).
+//
+// Boundary note: `packages/capability-protocol` has `allowed: []` in
+// `.dependency-cruiser.cjs`, so these shapes are defined locally and import
+// neither Convex (`Doc`/`Id`) nor harness (`LocalSyncRow`) types. Convex
+// re-validates against its own schema at the server boundary; the harness
+// re-validates against its store schema at the SQLite seam. Keep the three in
+// sync by shape.
+//
+// LOCKED design rules encoded here (contract §5, §9; P3 doc Net-new #6):
+//   - Every mutable delta row carries a server-assigned monotonic `rev` and a
+//     soft-delete `deletedAt` tombstone. Last-write is resolved by `rev`
+//     (which the Convex server derives from server time) — NEVER by a
+//     client-supplied wall clock. There is intentionally NO client timestamp
+//     field on any delta DTO; the only time-like field, `updatedAt`, is the
+//     server-stamped value Convex wrote.
+//   - Derived counters (`approvalCount`, `pendingApprovalCount`,
+//     `subTaskCount`) are server-recomputed projections and are EXCLUDED from
+//     every delta DTO (contract §5 "derived counters are NEVER synced"). The
+//     task delta schema below is `.strict()` so a counter field would fail
+//     validation, and `DERIVED_COUNTER_FIELDS` documents the exclusion for the
+//     type-level + runtime guards.
+
+import { z } from "zod";
+
+/**
+ * The mutable synced families (contract §5). Messages are insert-only and use
+ * a separate insert DTO, so they are not part of this union.
+ */
+export const SyncFamilySchema = z.enum(["task", "approval", "schedule"]);
+
+export type SyncFamily = z.infer<typeof SyncFamilySchema>;
+
+/**
+ * Derived counter field names that MUST NOT appear in any delta DTO. The server
+ * recomputes these from source rows in the same mutation (contract §5); the
+ * client holds optimistic local values and the server recompute wins on sync.
+ * Exported so both Convex and the harness can assert exclusion at runtime.
+ */
+export const DERIVED_COUNTER_FIELDS = [
+  "approvalCount",
+  "pendingApprovalCount",
+  "subTaskCount",
+] as const;
+
+export type DerivedCounterField = (typeof DERIVED_COUNTER_FIELDS)[number];
+
+// Server-assigned monotonic revision. Non-negative integer. Required on every
+// delta row Convex emits (a row without a `rev` has never been accepted by the
+// server, so it is never part of a *pull*).
+const revSchema = z.number().int().nonnegative();
+
+// Soft-delete tombstone — the Convex server time (ms) at which the row was
+// deleted, or null for a live row. Server-stamped; clients never set it.
+const deletedAtSchema = z.number().int().nonnegative().nullable();
+
+// Server-stamped last-write time (ms). This is Convex `Date.now()` recorded by
+// the mutation, NOT a client clock. Present so the UI can show "updated X ago";
+// conflict resolution uses `rev`, not this field.
+const serverUpdatedAtSchema = z.number().int().nonnegative();
+
+/**
+ * Task delta row. `.strict()` rejects any extra key — this is the type-level +
+ * runtime guard that derived counters can never ride a task delta. `payload` is
+ * the renderable product slice; it is intentionally an opaque record so the
+ * desktop can store + render it without this package importing the Convex task
+ * shape. The scope key (`conversationId`) lets the client route the row to the
+ * right pull cursor.
+ */
+export const TaskDeltaSchema = z
+  .object({
+    family: z.literal("task"),
+    taskId: z.string().min(1),
+    conversationId: z.string().min(1),
+    orgId: z.string().min(1),
+    status: z.string().min(1),
+    title: z.string().nullable(),
+    description: z.string().nullable(),
+    rev: revSchema,
+    deletedAt: deletedAtSchema,
+    updatedAt: serverUpdatedAtSchema,
+    // Idempotency key for local-origin rows echoing back through sync (contract
+    // §5 dedupe / P3 doc Risk 3). Null for cloud-origin rows.
+    requestId: z.string().min(1).nullable(),
+    // Opaque renderable product slice. The desktop persists this JSON and
+    // renders from it; counters are NOT included by the server when it builds
+    // this payload.
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type TaskDelta = z.infer<typeof TaskDeltaSchema>;
+
+/**
+ * Approval delta row. Approvals belong to a task, which belongs to a
+ * conversation; `conversationId` is the resolved pull scope. `status` is kept a
+ * free-form string (schema comment L572) — allowed values are validated in the
+ * mutation, not here.
+ */
+export const ApprovalDeltaSchema = z
+  .object({
+    family: z.literal("approval"),
+    approvalId: z.string().min(1),
+    taskId: z.string().min(1).nullable(),
+    conversationId: z.string().min(1),
+    orgId: z.string().min(1),
+    status: z.string().min(1),
+    rev: revSchema,
+    deletedAt: deletedAtSchema,
+    updatedAt: serverUpdatedAtSchema,
+    requestId: z.string().min(1).nullable(),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type ApprovalDelta = z.infer<typeof ApprovalDeltaSchema>;
+
+/**
+ * Schedule delta row. Schedules are employee-scoped (no conversation); the pull
+ * scope is `employeeId`.
+ */
+export const ScheduleDeltaSchema = z
+  .object({
+    family: z.literal("schedule"),
+    scheduleId: z.string().min(1),
+    employeeId: z.string().min(1),
+    orgId: z.string().min(1),
+    isActive: z.boolean(),
+    rev: revSchema,
+    deletedAt: deletedAtSchema,
+    updatedAt: serverUpdatedAtSchema,
+    requestId: z.string().min(1).nullable(),
+    payload: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
+export type ScheduleDelta = z.infer<typeof ScheduleDeltaSchema>;
+
+/**
+ * Discriminated union of all mutable delta rows. The desktop pull driver
+ * validates a pulled row against this before `applyDelta`.
+ */
+export const MutableDeltaSchema = z.discriminatedUnion("family", [
+  TaskDeltaSchema,
+  ApprovalDeltaSchema,
+  ScheduleDeltaSchema,
+]);
+
+export type MutableDelta = z.infer<typeof MutableDeltaSchema>;
+
+/**
+ * Insert-only message row pulled from Convex (the easy half — contract §5
+ * "messages are immutable → insert-only"). No `rev`/tombstone; the client
+ * inserts ids it does not already have. `seq` is the per-conversation insert
+ * cursor the pull advances. `uiParts` is the opaque sanitized AI SDK parts
+ * array (mirrors `localMessageRowSchema`).
+ */
+export const MessageInsertSchema = z
+  .object({
+    messageId: z.string().min(1),
+    conversationId: z.string().min(1),
+    orgId: z.string().min(1),
+    employeeId: z.string().min(1).nullable(),
+    taskId: z.string().min(1).nullable(),
+    agentRunId: z.string().min(1).nullable(),
+    role: z.enum(["system", "user", "assistant"]),
+    kind: z.string().min(1),
+    channel: z.string().min(1),
+    content: z.string(),
+    uiParts: z.array(z.unknown()),
+    requestId: z.string().min(1).nullable(),
+    externalMessageId: z.string().min(1).nullable(),
+    commitSeq: z.number().int().nullable(),
+    // Per-conversation insert ordinal used as the message pull cursor. Convex
+    // derives it from `_creationTime` ordering at query time.
+    seq: z.number().int().nonnegative(),
+    createdAt: z.string().min(1),
+    updatedAt: z.string().min(1),
+  })
+  .strict();
+
+export type MessageInsert = z.infer<typeof MessageInsertSchema>;
+
+/**
+ * Per-scope sync cursor. `lastRev` is the high-water mark for mutable families
+ * (tasks/approvals/schedules); `lastSeq` is the high-water mark for the
+ * insert-only message family. Exactly one is meaningful per `scopeKey` (the
+ * other stays null), but both columns exist on the row so one cursor table
+ * serves every family.
+ */
+export const SyncCursorSchema = z
+  .object({
+    scopeKey: z.string().min(1),
+    lastRev: z.number().int().nonnegative().nullable(),
+    lastSeq: z.number().int().nonnegative().nullable(),
+    updatedAt: z.string().min(1),
+  })
+  .strict();
+
+export type SyncCursor = z.infer<typeof SyncCursorSchema>;
+
+/**
+ * A delta page returned by a Convex `listDeltaSince` query for one mutable
+ * family + scope. `rows` are ordered ascending by `rev`; `nextRev` is the
+ * highest `rev` in the page (the cursor to persist), or null when the page is
+ * empty. Tombstones are included as rows with `deletedAt` set.
+ */
+export const MutableDeltaPageSchema = z
+  .object({
+    family: SyncFamilySchema,
+    scopeKey: z.string().min(1),
+    rows: z.array(MutableDeltaSchema),
+    nextRev: revSchema.nullable(),
+  })
+  .strict();
+
+export type MutableDeltaPage = z.infer<typeof MutableDeltaPageSchema>;
+
+/**
+ * A message insert page returned by `messages.listInsertsSince`. `rows` are
+ * ordered ascending by `seq`; `nextSeq` is the highest `seq` in the page.
+ */
+export const MessageInsertPageSchema = z
+  .object({
+    scopeKey: z.string().min(1),
+    rows: z.array(MessageInsertSchema),
+    nextSeq: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
+
+export type MessageInsertPage = z.infer<typeof MessageInsertPageSchema>;
+
+/**
+ * Compile-time assertion that no delta DTO contains a derived-counter key. If a
+ * counter field is ever added to one of the delta payload schemas above, the
+ * mapped type below resolves to `never` for that key and this assignment fails
+ * to type-check. This is the type-level half of the "counters never synced"
+ * guard (the runtime half is `assertNoDerivedCounters`).
+ */
+type ForbidDerivedCounters<T> = {
+  [K in keyof T as K extends DerivedCounterField ? never : K]: T[K];
+};
+
+// If any of these gain a counter key, `Exact<...>` mismatch surfaces at build.
+type _TaskDeltaHasNoCounters = ForbidDerivedCounters<TaskDelta> extends TaskDelta
+  ? TaskDelta extends ForbidDerivedCounters<TaskDelta>
+    ? true
+    : never
+  : never;
+type _ApprovalDeltaHasNoCounters = ForbidDerivedCounters<ApprovalDelta> extends ApprovalDelta
+  ? ApprovalDelta extends ForbidDerivedCounters<ApprovalDelta>
+    ? true
+    : never
+  : never;
+type _ScheduleDeltaHasNoCounters = ForbidDerivedCounters<ScheduleDelta> extends ScheduleDelta
+  ? ScheduleDelta extends ForbidDerivedCounters<ScheduleDelta>
+    ? true
+    : never
+  : never;
+
+// Force the compiler to evaluate the guards (unused-value rule is satisfied via
+// the `satisfies` check below).
+const _taskGuard: _TaskDeltaHasNoCounters = true;
+const _approvalGuard: _ApprovalDeltaHasNoCounters = true;
+const _scheduleGuard: _ScheduleDeltaHasNoCounters = true;
+void _taskGuard;
+void _approvalGuard;
+void _scheduleGuard;
+
+/**
+ * Runtime guard: asserts a delta payload record carries no derived-counter key.
+ * The server uses this when building a delta payload (defense in depth — the
+ * `.strict()` schema already rejects extras, but a payload `record` is open, so
+ * this checks the nested `payload` too).
+ */
+export function assertNoDerivedCounters(
+  payload: Readonly<Record<string, unknown>>,
+): void {
+  for (const field of DERIVED_COUNTER_FIELDS) {
+    if (field in payload) {
+      throw new Error(
+        `delta payload must not include derived counter "${field}" (contract §5)`,
+      );
+    }
+  }
+}
+
+/** Strip derived-counter keys from an opaque payload record (immutable copy). */
+export function stripDerivedCounters(
+  payload: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const forbidden = new Set<string>(DERIVED_COUNTER_FIELDS);
+  for (const [key, value] of Object.entries(payload)) {
+    if (forbidden.has(key)) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+// Parse helpers (mirrors the `parse*` convention in `agent-host-ipc.ts`).
+
+export function parseMutableDelta(value: unknown): MutableDelta {
+  return MutableDeltaSchema.parse(value);
+}
+
+export function parseMutableDeltaPage(value: unknown): MutableDeltaPage {
+  return MutableDeltaPageSchema.parse(value);
+}
+
+export function parseMessageInsert(value: unknown): MessageInsert {
+  return MessageInsertSchema.parse(value);
+}
+
+export function parseMessageInsertPage(value: unknown): MessageInsertPage {
+  return MessageInsertPageSchema.parse(value);
+}
+
+export function parseSyncCursor(value: unknown): SyncCursor {
+  return SyncCursorSchema.parse(value);
+}

@@ -15,6 +15,7 @@
     "test:workflow": "vitest run --config vitest.workflow.config.ts"
   },
   "dependencies": {
+    "@revsmith/capability-protocol": "workspace:*",
     "@revsmith/shared": "workspace:*",
     "@workflow/ai": "^4.1.2",
     "ai": "6.0.188",

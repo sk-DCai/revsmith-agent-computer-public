@@ -225,3 +225,39 @@ export type {
   ToolResultVisibility,
   ToolTaskUpdatesDescriptor,
 } from "./legacy-tool-descriptor.js";
+
+// P3 (mutable-entity delta sync) — delta DTO boundary schemas. Convex emits
+// these; the desktop pull driver validates them before applying into SQLite
+// (contract §5/§6). Derived counters are excluded by construction (`.strict()`
+// + `assertNoDerivedCounters`).
+export {
+  SyncFamilySchema,
+  DERIVED_COUNTER_FIELDS,
+  TaskDeltaSchema,
+  ApprovalDeltaSchema,
+  ScheduleDeltaSchema,
+  MutableDeltaSchema,
+  MessageInsertSchema,
+  SyncCursorSchema,
+  MutableDeltaPageSchema,
+  MessageInsertPageSchema,
+  assertNoDerivedCounters,
+  stripDerivedCounters,
+  parseMutableDelta,
+  parseMutableDeltaPage,
+  parseMessageInsert,
+  parseMessageInsertPage,
+  parseSyncCursor,
+} from "./sync-delta.js";
+export type {
+  SyncFamily,
+  DerivedCounterField,
+  TaskDelta,
+  ApprovalDelta,
+  ScheduleDelta,
+  MutableDelta,
+  MessageInsert,
+  SyncCursor,
+  MutableDeltaPage,
+  MessageInsertPage,
+} from "./sync-delta.js";
