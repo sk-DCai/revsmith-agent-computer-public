@@ -256,6 +256,18 @@ export const ApprovalOrInterruptInputSchema = z
     actorId: BoundedIdSchema.optional(),
     summary: BoundedTextSchema.optional(),
     hookToken: ShortStringSchema.optional(),
+    // C3 (cutover): the approval-suspend commit boundary writes the approval
+    // STATE to Convex IMMEDIATELY (contract §4 "Approval card / user-input
+    // request: immediate"). The desktop enqueues a fully-formed
+    // `approval.requested` DIRECT payload (it carries org/conversation/employee
+    // on the row, not from the drain context) that maps to
+    // `internal.approvals.internalRequestFromWorkflow` — which both creates the
+    // pending `approvals` row and enqueues the channel card. `riskLevel` and
+    // `displayArgs` are the additional fields that mutation requires beyond the
+    // event-mapped (cloud) shape; both are display-safe (args already redacted
+    // by the harness).
+    riskLevel: RiskLevelSchema.optional(),
+    displayArgs: BoundedTextSchema.optional(),
   })
   .strict();
 

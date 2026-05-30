@@ -305,4 +305,54 @@ describe("flushProjectionQueue", () => {
       },
     });
   });
+
+  it("C3: flushes a direct approval.requested payload (desktop suspend → Convex)", async () => {
+    // The desktop suspend boundary enqueues a FULLY-FORMED approval.requested
+    // direct payload (org/conversation/employee on the row, NOT on the drain
+    // context — the desktop flushes with a sentinel context). Assert it routes
+    // to `writeApprovalOrInterrupt` carrying the row-local fields, independent
+    // of the provided `context`.
+    const queue = createInMemoryProjectionQueue();
+    await queue.enqueue(
+      queueItem("approval_or_interrupt", 1, {
+        eventType: "approval.requested",
+        orgId: "org:conv-desktop",
+        employeeId: "emp-desktop",
+        conversationId: "conv-desktop",
+        interruptId: "tool-call-1",
+        approvalRef: "write the report",
+        interruptKind: "approval",
+        riskLevel: "high",
+        displayArgs: '{"path":"<redacted>"}',
+        summary: "approval needed",
+        hookToken: "desktop-approval:run-1:tool-call-1",
+      }),
+    );
+
+    const writeApprovalOrInterrupt = vi.fn().mockResolvedValue(ok(undefined));
+    // Deliberately pass a DIFFERENT context to prove the row fields win.
+    const writer = noopWriter({ writeApprovalOrInterrupt });
+
+    const result = await flushProjectionQueue({
+      queue,
+      writer,
+      context,
+      sleep: async () => {},
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.flushed).toBe(1);
+      expect(result.value.failed).toBe(0);
+    }
+    expect(writeApprovalOrInterrupt).toHaveBeenCalledTimes(1);
+    expect(writeApprovalOrInterrupt.mock.calls[0]?.[0]).toMatchObject({
+      eventType: "approval.requested",
+      orgId: "org:conv-desktop",
+      conversationId: "conv-desktop",
+      employeeId: "emp-desktop",
+      riskLevel: "high",
+      hookToken: "desktop-approval:run-1:tool-call-1",
+    });
+  });
 });

@@ -358,15 +358,28 @@ export function createConvexProjectionWriter(
               message: "approval.requested requires hookToken",
             });
           }
+          // C3 (cutover): create the pending approval row in Convex IMMEDIATELY
+          // at the suspend commit boundary (contract §4) so a channel worker or
+          // another device can surface and answer it. `internalRequestFromWorkflow`
+          // creates the `approvals` row AND enqueues the channel card in one
+          // mutation. Arg names mirror that mutation's validator exactly
+          // (`intent` / `riskLevel` / `displayArgs` / `hookToken`) — NOT a bare
+          // `args` object, which the Convex side does not accept.
           return safeCall(
             runMutation,
             internal.approvals.internalRequestFromWorkflow,
             {
               orgId: input.orgId,
-              conversationId: input.conversationId,
+              ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+              ...(input.conversationId !== undefined
+                ? { conversationId: input.conversationId }
+                : {}),
               employeeId: input.employeeId,
               intent: input.approvalRef ?? "approval",
-              args: { summary: input.summary ?? "" },
+              ...(input.riskLevel !== undefined
+                ? { riskLevel: input.riskLevel }
+                : {}),
+              displayArgs: input.displayArgs ?? input.summary ?? "",
               hookToken: input.hookToken,
             },
           );

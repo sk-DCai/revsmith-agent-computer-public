@@ -304,6 +304,8 @@ describe("createConvexProjectionWriter", () => {
       conversationId: "conv-1",
       interruptId: "int-1",
       approvalRef: "shell.write",
+      riskLevel: "high",
+      displayArgs: '{"command":"<redacted>"}',
       summary: "ok?",
       hookToken: "int-1",
     };
@@ -311,13 +313,19 @@ describe("createConvexProjectionWriter", () => {
     expect(result.ok).toBe(true);
     expect(runMutation).toHaveBeenCalledTimes(1);
     const args = runMutation.mock.calls[0];
+    // C3: arg names mirror `internalRequestFromWorkflow`'s validator exactly —
+    // `displayArgs` (string) and `riskLevel`, NOT a bare `args` object (which
+    // the Convex mutation rejects).
     expect(args?.[1]).toMatchObject({
       orgId: "org-1",
       employeeId: "emp-1",
       conversationId: "conv-1",
       intent: "shell.write",
+      riskLevel: "high",
+      displayArgs: '{"command":"<redacted>"}',
       hookToken: "int-1",
     });
+    expect(args?.[1]).not.toHaveProperty("args");
   });
 
   it("rejects approval.requested with no hookToken (validation error, no Convex call)", async () => {

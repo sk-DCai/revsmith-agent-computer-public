@@ -47,6 +47,7 @@ import {
   type ProjectionContext,
 } from "./projection-writer-port.js";
 import {
+  ApprovalOrInterruptInputSchema,
   DeliveryOutboxInputSchema,
   MemoryMutationInputSchema,
 } from "./event-mappers/family-inputs.js";
@@ -248,6 +249,18 @@ async function writeDirectPayloadForItem(
       if (!parsed.success) return null;
       return writer.writeDeliveryOutbox(parsed.data, idempotencyKey);
     }
+    case "approval_or_interrupt": {
+      // C3 (cutover): the desktop suspend boundary enqueues a fully-formed
+      // `approval.requested` DIRECT payload (org/conversation/employee live on
+      // the row, NOT on the projection context — the desktop flush drains with a
+      // sentinel context). This lets the approval STATE reach Convex at suspend
+      // without an event→context mapping. The cloud/worker path still uses the
+      // event-mapped branch in `writeForItem`; only desktop direct payloads land
+      // here.
+      const parsed = ApprovalOrInterruptInputSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeApprovalOrInterrupt(parsed.data, idempotencyKey);
+    }
     case "memory_mutation": {
       // P5 — desktop-origin memory edits ride a direct payload (a fully-formed
       // memory op), not an agent-run event. Parse + route to the memory writer.
@@ -256,7 +269,6 @@ async function writeDirectPayloadForItem(
       return writer.writeMemoryMutation(parsed.data, idempotencyKey);
     }
     case "message_timeline":
-    case "approval_or_interrupt":
     case "result_ref_metadata":
     case "audit_event":
       return null;
