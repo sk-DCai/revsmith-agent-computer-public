@@ -486,50 +486,20 @@ export {
   createSqliteTaskDigestStore,
 } from "./local-state/sqlite/sqlite-task-digest-store.js";
 
-// Local State — mutable-entity delta sync store (P3)
+// Local State — message-pull cursor store (cutover C5: slimmed remnant of the
+// former mutable-entity delta sync; only the cursor the insert-only message pull
+// needs survives — §5).
 export {
-  type ApplyDeltaResult,
-  type ApplyDeltaRow,
-  type ApplyOutcome,
-  type LocalSyncRow,
-  LocalSyncRowSchema,
-  type LocalSyncStore,
-  type MemorySyncFields,
-  memorySyncScopeId,
+  type MessageCursorStore,
   type SetCursorInput,
   type SyncCursorRecord,
   SyncCursorSchema,
-  type SyncFamily,
-  SyncFamilySchema,
   syncCursorScopeKey,
-  type UpsertLocalRow,
-} from "./local-state/sync/local-sync-store.js";
+} from "./local-state/sync/message-cursor-store.js";
 export {
-  type CreateSqliteSyncStoreOptions,
-  createSqliteSyncStore,
-} from "./local-state/sync/sqlite/sqlite-sync-store.js";
-export {
-  type DeltaPage,
-  type DeltaSource,
-  type PullMutableFamilyArgs,
-  type PullMutableFamilyResult,
-  pullMutableFamily,
-} from "./local-state/sync/pull-deltas.js";
-
-// P5 — local memory recall mechanics (FTS5 + sqlite-vec over the SQLite mirror).
-// The FUSION/weight/budget policy lives in agent-core; this is the desktop data
-// plane that produces the ranked streams + raw signals the fuser consumes.
-export {
-  buildFtsMatchExpr,
-  createLocalMemoryRecall,
-  LOCAL_RECALL_STREAM_LIMIT,
-  type CreateLocalMemoryRecallOptions,
-  type LocalMemoryRecall,
-  type LocalRankedStream,
-  type LocalRecallCandidate,
-  type LocalRecallRequest,
-  type LocalRecallResult,
-} from "./local-state/memory-recall/local-memory-recall.js";
+  type CreateSqliteMessageCursorStoreOptions,
+  createSqliteMessageCursorStore,
+} from "./local-state/sync/sqlite/sqlite-message-cursor-store.js";
 export {
   ensureMemoryVecTable,
 } from "./local-state/sqlite/migrations/index.js";

@@ -26,7 +26,7 @@ import {
   type RetentionRunnerPort,
 } from "./retention.js";
 import type { LocalMessageStore } from "./local-message-store.js";
-import type { LocalSyncStore } from "./sync/local-sync-store.js";
+import type { MessageCursorStore } from "./sync/message-cursor-store.js";
 import {
   ensureMemoryVecTable,
   LOCAL_STATE_SCHEMA_VERSION,
@@ -34,7 +34,7 @@ import {
 } from "./sqlite/migrations/index.js";
 import { createSqliteEventLedger } from "./sqlite/sqlite-event-ledger.js";
 import { createSqliteMessageStore } from "./sqlite/sqlite-message-store.js";
-import { createSqliteSyncStore } from "./sync/sqlite/sqlite-sync-store.js";
+import { createSqliteMessageCursorStore } from "./sync/sqlite/sqlite-message-cursor-store.js";
 import { createSqlitePreviewCache } from "./sqlite/sqlite-preview-cache.js";
 import { createSqliteProjectionQueue } from "./sqlite/sqlite-projection-queue.js";
 import { createSqliteRefStore } from "./sqlite/sqlite-ref-store.js";
@@ -98,12 +98,13 @@ export interface LocalStatePort {
    */
   readonly messageStore: LocalMessageStore;
   /**
-   * P3 (mutable-entity delta sync): the local SQLite mirror of the user's own
-   * conversations' tasks/approvals/schedules + per-scope sync cursors. The
-   * Convex sync writes pulled deltas here (the second SQLite writer, §5); the
-   * desktop renders these tabs from it (§3).
+   * Cutover C5: the per-conversation message-pull cursor. The desktop message
+   * sync reads/advances `lastSeq` here so it only fetches inserts it does not
+   * already have (the ONLY retained pull — §5). The mutable-entity sync this was
+   * formerly part of is gone; tasks/approvals/schedules/memory/graph are read
+   * live from Convex (C1) and written directly to Convex (C2/C3).
    */
-  readonly syncStore: LocalSyncStore;
+  readonly messageCursorStore: MessageCursorStore;
 }
 
 // === Phase 05 Chunk 6: SQLite aggregator factory ===========================
@@ -225,11 +226,10 @@ export function createSqliteLocalState(
   // persist edge). It does NOT take the body-encryption adapter (which applies
   // to result-ref bodies + preview cache only, DP-05-c).
   const messageStore = createSqliteMessageStore({ store });
-  // P3: the mutable-entity sync mirror (tasks/approvals/schedules + cursors).
-  // Like the message store it writes plaintext (the payload is the same
-  // product slice projected for Convex, no raw local-tool bytes) and does NOT
-  // take the body-encryption adapter (DP-05-c).
-  const syncStore = createSqliteSyncStore({ store });
+  // Cutover C5: the message-pull cursor (shared `sync_cursors` table). Like the
+  // message store it writes plaintext and does NOT take the body-encryption
+  // adapter (DP-05-c). The mutable-entity mirror it replaced is deleted.
+  const messageCursorStore = createSqliteMessageCursorStore({ store });
 
   const port: SqliteLocalState = {
     ledger,
@@ -238,7 +238,7 @@ export function createSqliteLocalState(
     replaySnapshots,
     projectionQueue,
     messageStore,
-    syncStore,
+    messageCursorStore,
     close(): void {
       // `createSqliteStore` keeps its own `closed` flag - double-close is a
       // no-op there - so we forward unconditionally.
