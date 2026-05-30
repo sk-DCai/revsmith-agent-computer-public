@@ -123,27 +123,68 @@ export function createConvexProjectionWriter(
       input: MessageTimelineInput,
       idempotencyKey: IdempotencyKey,
     ): Promise<Result<void, ProjectionError>> {
+      // P2: the real path. A commit-boundary batch carries `agentRunId`,
+      // `commitSeq`, and `parts[]` — write it to Convex via
+      // `internalPersistBatch`, which is idempotent on `(agentRunId,
+      // commitSeq)`. The `idempotencyKey` is `<agentRunId>:<commitSeq>:
+      // message_timeline` and is threaded as the batch `requestId` so a retry
+      // after a partial flush collapses to a no-op.
+      if (
+        input.eventType === "commit.batch" ||
+        (input.agentRunId !== undefined &&
+          input.commitSeq !== undefined &&
+          input.parts !== undefined)
+      ) {
+        if (
+          input.agentRunId === undefined ||
+          input.commitSeq === undefined ||
+          input.parts === undefined
+        ) {
+          return err({
+            kind: "validation",
+            message:
+              "commit.batch message_timeline requires agentRunId, commitSeq, and parts",
+          });
+        }
+        return safeCall(runMutation, internal.messages.internalPersistBatch, {
+          conversationId: input.conversationId,
+          employeeId: input.employeeId,
+          orgId: input.orgId,
+          agentRunId: input.agentRunId,
+          commitSeq: input.commitSeq,
+          requestId: idempotencyKey,
+          ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+          parts: input.parts.map((part) => ({
+            messageId: part.messageId,
+            role: part.role,
+            kind: part.kind,
+            uiParts: part.uiParts,
+            ...(part.requestId !== undefined
+              ? { requestId: part.requestId }
+              : {}),
+          })),
+        });
+      }
+
       if (input.eventType === "message.updated") {
-        // The harness `message.updated` event carries only `revision` —
-        // no content. internal.messages.update requires content. There is
-        // no projector path for this event today; return ok so the queue
-        // advances. Body-bearing updates flow through
-        // internalPersistFromUiMessages from a different code path.
+        // The legacy per-event `message.updated` carries only `revision` — no
+        // body. There is no anchor-only projector path; the P2 commit-batch
+        // path above is the body-bearing route. Return a terminal validation
+        // error so the queue advances (no retry).
         return err({
           kind: "validation",
           message:
-            "message.updated cannot be projected without body-bearing update data",
+            "message.updated cannot be projected without a commit-boundary batch",
         });
       }
-      // message.created without body: skip projection. The mapper returned
-      // an input only because the timeline anchor is otherwise valid; the
-      // Convex side requires non-empty `content` and we have none. The
-      // legacy `liveUiProjection.ts` path supplies content separately.
+      // Legacy anchor-only `message.created` with no batch: nothing to persist.
+      // The desktop path always produces a `commit.batch`; this branch only
+      // remains so the per-event mapper does not crash the flusher.
       void idempotencyKey;
       return err({
         kind: "validation",
         message:
-          "message.created cannot be projected without message content or parts",
+          "message.created cannot be projected without a commit-boundary batch",
       });
     },
 

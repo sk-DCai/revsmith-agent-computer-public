@@ -511,3 +511,28 @@ export {
   ProjectionQueueItemSchema,
   type ProjectionQueuePort,
 } from "./projection/projection-queue.js";
+
+// Projection — SQLite-backed durable outbox (P2). The desktop path constructs
+// this via `createSqliteLocalState`; exported here so the agent-host wiring can
+// reference the factory without deep-importing the adapter module.
+export {
+  type CreateSqliteProjectionQueueOptions,
+  createSqliteProjectionQueue,
+} from "./local-state/sqlite/sqlite-projection-queue.js";
+
+// Projection — commit-boundary detection + batching (P2). Pure runtime
+// mechanics: the desktop agent-host accumulates finalized parts and emits one
+// `message_timeline` batch per commit boundary into the SQLite outbox.
+export {
+  type CommitBatchPart,
+  CommitBatchPartSchema,
+  type CommitBatchPayload,
+  CommitBatchPayloadSchema,
+  type CommitBoundaryContext,
+  type CommitBoundaryReason,
+  CommitBoundaryReasonSchema,
+  type CommitBoundaryTracker,
+  type CreateCommitBoundaryTrackerOptions,
+  commitBatchIdempotencyKey,
+  createCommitBoundaryTracker,
+} from "./projection/commit-boundary.js";

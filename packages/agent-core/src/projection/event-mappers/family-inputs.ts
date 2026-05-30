@@ -42,9 +42,35 @@ export const MessageTimelineKindSchema = z.enum([
 
 const MessageTimelineRoleSchema = z.enum(["user", "assistant", "system", "tool"]);
 
+// P2: a single part-group inside a commit-boundary batch. Mirrors the harness
+// `CommitBatchPart` (one `messages` row's worth of `uiParts`). `uiParts` is the
+// sanitized AI SDK `UIMessage.parts` slice; we keep it `unknown[]` so agent-core
+// does not depend on the AI SDK part union, and the Convex side re-sanitizes via
+// the shared helper at the boundary (contract §6 shape uniformity).
+export const MessageTimelineBatchPartSchema = z
+  .object({
+    messageId: BoundedIdSchema,
+    role: MessageTimelineRoleSchema,
+    kind: MessageTimelineKindSchema,
+    uiParts: z.array(z.unknown()),
+    requestId: BoundedIdSchema.optional(),
+  })
+  .strict();
+
+export type MessageTimelineBatchPart = z.infer<
+  typeof MessageTimelineBatchPartSchema
+>;
+
+// P2: the commit-boundary batch event type carried by a `message_timeline`
+// projection item. Retains the legacy per-event literals for backward
+// compatibility with the existing event mapper; the P2 desktop path uses
+// `"commit.batch"`, which carries the full batch (parts + bodies) so
+// `writeMessageTimeline` can persist to Convex via
+// `internal.messages.internalPersistBatch`, keyed by `agentRunId` + `commitSeq`.
 const MessageTimelineEventTypeSchema = z.enum([
   "message.created",
   "message.updated",
+  "commit.batch",
 ]);
 
 export const MessageTimelineInputSchema = z
@@ -62,6 +88,13 @@ export const MessageTimelineInputSchema = z
     // requestId-keyed dedup).
     revision: z.number().int().nonnegative().optional(),
     createdAt: z.string().datetime().optional(),
+    // P2: commit-boundary batch fields. Present on the `commit.batch` event
+    // type produced by the desktop commit-boundary tracker. When present, the
+    // writer routes to `internalPersistBatch` instead of the no-op path.
+    agentRunId: BoundedIdSchema.optional(),
+    commitSeq: z.number().int().positive().optional(),
+    taskId: BoundedIdSchema.optional(),
+    parts: z.array(MessageTimelineBatchPartSchema).optional(),
   })
   .strict();
 
