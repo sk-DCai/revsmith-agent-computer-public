@@ -58,6 +58,48 @@ export {
   type SelectMemoriesForContextInput,
 } from "./memory/retrieval/select-memories.js";
 
+// P4 — fused recall (RRF + post-fusion weight table + budget).
+export {
+  RRF_K,
+  fuse,
+  type FusedRank,
+  type RankedStream,
+} from "./memory/retrieval/rrf.js";
+
+export {
+  APP_MATCH_WEIGHT,
+  CHANNEL_MATCH_WEIGHT,
+  LAST_CONFIRMED_WEIGHT,
+  LAST_CONFIRMED_WINDOW_DAYS,
+  MAX_PER_SOURCE_CONVERSATION,
+  RECENCY_ACCESS_WEIGHT,
+  RECENCY_ACCESS_WINDOW_DAYS,
+  SUPERSESSION_TERMINAL_WEIGHT,
+  WORKSPACE_MATCH_WEIGHT,
+  selectWeightedCandidates,
+  weightCandidate,
+  type FusedCandidate,
+  type RecallContext,
+  type SelectOptions,
+  type WeightedCandidate,
+} from "./memory/retrieval/weight-and-budget.js";
+
+export {
+  RecallResultSchema,
+  RecalledCandidateSchema,
+  type RecallPort,
+  type RecallRequest,
+  type RecallResult,
+  type RecalledCandidate,
+} from "./memory/retrieval/recall-port.js";
+
+export {
+  DEFAULT_RECALL_DEADLINE_MS,
+  runRecall,
+  type RunRecallInput,
+  type RunRecallResult,
+} from "./memory/retrieval/run-recall.js";
+
 export { err, ok, type Result } from "./shared/result.js";
 
 export {

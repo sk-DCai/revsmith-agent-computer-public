@@ -10,6 +10,7 @@
     "./desktop": "./desktop/index.ts",
     "./enums": "./src/enums.ts",
     "./events": "./src/events/index.ts",
+    "./memory-text": "./src/memory-text/index.ts",
     "./messages": "./src/messages/index.ts",
     "./flags": "./flags/index.ts",
     "./hmac": "./src/hmac.ts",
