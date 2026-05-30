@@ -28,7 +28,6 @@ import {
 import type { LocalMessageStore } from "./local-message-store.js";
 import type { MessageCursorStore } from "./sync/message-cursor-store.js";
 import {
-  ensureMemoryVecTable,
   LOCAL_STATE_SCHEMA_VERSION,
   runMigrations,
 } from "./sqlite/migrations/index.js";
@@ -199,12 +198,6 @@ export function createSqliteLocalState(
     // unwrap and either crash or fall back - there is no meaningful fallback.
     throw migrated.error;
   }
-
-  // P5: complete the memory mirror trio by creating `memory_vec` when the
-  // sqlite-vec extension loaded. Idempotent + best-effort — when the extension
-  // is unavailable the table is skipped and recall degrades to the FTS5 lexical
-  // floor (the base v4 tables `memory_items`/`memory_fts` are always present).
-  ensureMemoryVecTable(store);
 
   const refStore = createSqliteRefStore({
     store,

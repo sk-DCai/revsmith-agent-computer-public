@@ -6,7 +6,6 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { toStorageHarnessError } from "../errors.js";
 import {
-  ensureMemoryVecTable,
   LOCAL_STATE_SCHEMA_VERSION,
   MIGRATIONS,
   runMigrations,
@@ -206,45 +205,17 @@ describe("runMigrations", () => {
     }
   });
 
-  // P3 (mutable-entity delta sync): migration v3 adds the sync mirror tables
-  // (tasks/approvals/schedules) + the per-scope `sync_cursors` table.
-  it("creates the v3 sync mirror + cursor tables", () => {
+  // Cutover C6 (v3 `message_cursor`): the slim survivor of the deleted
+  // mutable-entity delta sync — ONLY the `sync_cursors` table the insert-only
+  // message pull needs (§5). The mutable-mirror / memory / digest / graph
+  // tables (v3 `sync_*`, v4 `memory_*`, v5 `task_digest_*`, v6 `graph_*`) are
+  // dropped: the schema collapses to v1 + v2 + `sync_cursors`.
+  it("creates the v3 sync_cursors table", () => {
     const store = freshStore();
     try {
       const run = runMigrations(store);
       expect(run.isOk()).toBe(true);
-      const tables = tableNames(store);
-      for (const expected of [
-        "sync_tasks",
-        "sync_approvals",
-        "sync_schedules",
-        "sync_cursors",
-      ]) {
-        expect(tables).toContain(expected);
-      }
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v3 mirror tables carry rev + deleted_at columns (mutable-entity sync fields)", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      for (const table of ["sync_tasks", "sync_approvals", "sync_schedules"]) {
-        const cols = store
-          .prepare<[], { name: string }>(`PRAGMA table_info(${table})`)
-          .all()
-          .map((r) => r.name);
-        expect(cols).toContain("rev");
-        expect(cols).toContain("deleted_at");
-        expect(cols).toContain("payload_json");
-        expect(cols).toContain("request_id");
-        // Derived counters are NEVER columns (server-recomputed, never synced).
-        expect(cols).not.toContain("approval_count");
-        expect(cols).not.toContain("pending_approval_count");
-        expect(cols).not.toContain("sub_task_count");
-      }
+      expect(tableNames(store)).toContain("sync_cursors");
     } finally {
       store.close();
     }
@@ -263,6 +234,56 @@ describe("runMigrations", () => {
       expect(names).toContain("last_seq");
       const pkCol = cols.find((c) => c.pk === 1);
       expect(pkCol?.name).toBe("scope_key");
+    } finally {
+      store.close();
+    }
+  });
+
+  // Cutover C6 end state: a FRESH DB has exactly the retained tables and NONE
+  // of the dropped mirror tables. This is the load-bearing schema assertion for
+  // the irreversible drop phase.
+  it("a fresh DB collapses to {v1 init, v2 messages, v3 sync_cursors} — dropped mirror tables absent", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      const tables = tableNames(store);
+
+      // KEPT: v1 init tables + v2 messages + v3 sync_cursors (+ the migrations
+      // bookkeeping table). `projection_queue` is the retained outbox.
+      for (const kept of [
+        "_schema_migrations",
+        "agent_run_events",
+        "audit_purge_log",
+        "messages",
+        "preview_cache",
+        "projection_queue",
+        "replay_snapshots",
+        "result_ref_bodies",
+        "result_refs",
+        "shell_logs",
+        "sync_cursors",
+      ]) {
+        expect(tables).toContain(kept);
+      }
+
+      // DROPPED: every mutable-mirror / memory / digest / graph table.
+      for (const dropped of [
+        "sync_tasks",
+        "sync_approvals",
+        "sync_schedules",
+        "memory_items",
+        "memory_fts",
+        "memory_vec",
+        "task_digest_drafts",
+        "digest_jobs",
+        "graph_entities",
+        "graph_links",
+        "graph_relations",
+        "graph_lookup",
+      ]) {
+        expect(tables).not.toContain(dropped);
+      }
     } finally {
       store.close();
     }
@@ -288,12 +309,11 @@ describe("runMigrations", () => {
           ).run(m.version, new Date().toISOString());
         });
       }
-      expect(tableNames(upToV2)).not.toContain("sync_tasks");
+      expect(tableNames(upToV2)).not.toContain("sync_cursors");
 
-      // All migrations after v2 are pending (v3 sync mirror + v4 memory mirror).
+      // Exactly the pending v3 (message_cursor) migration applies.
       const applied = runMigrations(upToV2);
       expect(applied.isOk() && applied.value.applied).toBe(MIGRATIONS.length - 2);
-      expect(tableNames(upToV2)).toContain("sync_tasks");
       expect(tableNames(upToV2)).toContain("sync_cursors");
 
       // Re-running applies zero further migrations (idempotent re-run).
@@ -301,246 +321,6 @@ describe("runMigrations", () => {
       expect(rerun.isOk() && rerun.value.applied).toBe(0);
     } finally {
       upToV2.close();
-    }
-  });
-
-  // P5 (memory sync mirror): migration v4 adds `memory_items` + `memory_fts`,
-  // and `ensureMemoryVecTable` adds `memory_vec` when sqlite-vec is loaded.
-  it("creates the v4 memory_items + memory_fts tables", () => {
-    const store = freshStore();
-    try {
-      const run = runMigrations(store);
-      expect(run.isOk()).toBe(true);
-      const tables = tableNames(store);
-      expect(tables).toContain("memory_items");
-      expect(tables).toContain("memory_fts");
-    } finally {
-      store.close();
-    }
-  });
-
-  it("ensureMemoryVecTable creates memory_vec (when sqlite-vec loaded) + is idempotent", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const created = ensureMemoryVecTable(store);
-      // The extension loads in this test env (createSqliteStore loads it).
-      expect(store.vectorExtensionLoaded()).toBe(true);
-      expect(created).toBe(true);
-      expect(tableNames(store)).toContain("memory_vec");
-      // Idempotent re-run (CREATE ... IF NOT EXISTS).
-      expect(ensureMemoryVecTable(store)).toBe(true);
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v4 memory_items carries the lifecycle + sync columns", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const cols = store
-        .prepare<[], { name: string }>("PRAGMA table_info(memory_items)")
-        .all()
-        .map((r) => r.name);
-      for (const expected of [
-        "memory_id",
-        "org_id",
-        "employee_id",
-        "workspace_id",
-        "channel",
-        "type",
-        "category",
-        "content",
-        "variants_json",
-        "confidence",
-        "pinned_by_user",
-        "superseded_at",
-        "embedding_status",
-        "embedding_version",
-        "rev",
-        "deleted_at",
-        "updated_at",
-        "last_confirmed_at",
-        "payload_json",
-        "request_id",
-      ]) {
-        expect(cols).toContain(expected);
-      }
-      // Derived counters are NEVER columns (server-recomputed, never synced).
-      expect(cols).not.toContain("access_count");
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v4 creates the idx_memory_emp_active index", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const indexes = store
-        .prepare<[], { name: string }>(
-          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='memory_items' ORDER BY name",
-        )
-        .all()
-        .map((r) => r.name);
-      expect(indexes).toContain("idx_memory_emp_active");
-    } finally {
-      store.close();
-    }
-  });
-
-  // P6 (task digests): migration v5 adds the SQLite-local two-phase digest
-  // tables (`task_digest_drafts` + `digest_jobs`).
-  it("creates the v5 task_digest_drafts + digest_jobs tables", () => {
-    const store = freshStore();
-    try {
-      const run = runMigrations(store);
-      expect(run.isOk()).toBe(true);
-      const tables = tableNames(store);
-      expect(tables).toContain("task_digest_drafts");
-      expect(tables).toContain("digest_jobs");
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v5 task_digest_drafts carries the structural-draft columns", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const cols = store
-        .prepare<[], { name: string }>("PRAGMA table_info(task_digest_drafts)")
-        .all()
-        .map((r) => r.name);
-      for (const expected of [
-        "task_id",
-        "conversation_id",
-        "trigger_type",
-        "started_at",
-        "ended_at",
-        "outcome",
-        "apps_json",
-        "entities_json",
-        "artifacts_json",
-        "created_at",
-      ]) {
-        expect(cols).toContain(expected);
-      }
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v5 digest_jobs carries the bounded-retry status columns", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const cols = store
-        .prepare<[], { name: string }>("PRAGMA table_info(digest_jobs)")
-        .all()
-        .map((r) => r.name);
-      for (const expected of [
-        "job_id",
-        "task_id",
-        "status",
-        "attempts",
-        "last_error",
-        "updated_at",
-      ]) {
-        expect(cols).toContain(expected);
-      }
-    } finally {
-      store.close();
-    }
-  });
-
-  it("v5 creates the digest_jobs status + task indexes", () => {
-    const store = freshStore();
-    try {
-      runMigrations(store);
-      const indexes = store
-        .prepare<[], { name: string }>(
-          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='digest_jobs' ORDER BY name",
-        )
-        .all()
-        .map((r) => r.name);
-      expect(indexes).toContain("idx_digest_jobs_status");
-      expect(indexes).toContain("idx_digest_jobs_task");
-    } finally {
-      store.close();
-    }
-  });
-
-  it("applies v5 on a DB that already has v1..v4, then is idempotent", () => {
-    const upToV4 = freshStore();
-    const v1ToV4 = MIGRATIONS.filter((m) => m.version <= 4);
-    expect(v1ToV4.length).toBe(4);
-    try {
-      upToV4.exec(
-        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
-          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
-          ") WITHOUT ROWID;",
-      );
-      for (const m of v1ToV4) {
-        upToV4.transaction((tx) => {
-          tx.exec(m.sql);
-          tx.prepare(
-            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
-          ).run(m.version, new Date().toISOString());
-        });
-      }
-      expect(tableNames(upToV4)).not.toContain("task_digest_drafts");
-
-      // All migrations after v4 are pending (v5 task digests + v6 entity
-      // graph). Use the count so adding a later migration does not break this.
-      const applied = runMigrations(upToV4);
-      expect(applied.isOk() && applied.value.applied).toBe(
-        MIGRATIONS.length - 4,
-      );
-      expect(tableNames(upToV4)).toContain("task_digest_drafts");
-      expect(tableNames(upToV4)).toContain("digest_jobs");
-
-      const rerun = runMigrations(upToV4);
-      expect(rerun.isOk() && rerun.value.applied).toBe(0);
-    } finally {
-      upToV4.close();
-    }
-  });
-
-  it("applies v4 on a DB that already has v1+v2+v3, then is idempotent", () => {
-    const upToV3 = freshStore();
-    const v1v2v3 = MIGRATIONS.filter((m) => m.version <= 3);
-    expect(v1v2v3.length).toBe(3);
-    try {
-      upToV3.exec(
-        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
-          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
-          ") WITHOUT ROWID;",
-      );
-      for (const m of v1v2v3) {
-        upToV3.transaction((tx) => {
-          tx.exec(m.sql);
-          tx.prepare(
-            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
-          ).run(m.version, new Date().toISOString());
-        });
-      }
-      expect(tableNames(upToV3)).not.toContain("memory_items");
-
-      // All migrations after v3 are pending (v4 memory mirror + v5 task
-      // digests). Use the count so adding a later migration does not break this.
-      const applied = runMigrations(upToV3);
-      expect(applied.isOk() && applied.value.applied).toBe(
-        MIGRATIONS.length - 3,
-      );
-      expect(tableNames(upToV3)).toContain("memory_items");
-      expect(tableNames(upToV3)).toContain("memory_fts");
-
-      const rerun = runMigrations(upToV3);
-      expect(rerun.isOk() && rerun.value.applied).toBe(0);
-    } finally {
-      upToV3.close();
     }
   });
 });

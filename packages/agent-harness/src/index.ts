@@ -465,27 +465,6 @@ export {
   createSqliteMessageStore,
 } from "./local-state/sqlite/sqlite-message-store.js";
 
-// Local State — task-digest draft + job store (P6 two-phase flow)
-export {
-  type DigestJobRow,
-  type DigestJobStatus,
-  DigestJobStatusSchema,
-  MAX_DIGEST_JOB_ATTEMPTS,
-  type MarkDigestJobInput,
-  type QueueDigestJobInput,
-  type TaskDigestDraft,
-  type TaskDigestDraftInput,
-  TaskDigestDraftInputSchema,
-  type TaskDigestDraftRow,
-  type TaskDigestOutcome,
-  TaskDigestOutcomeSchema,
-  type TaskDigestStore,
-} from "./local-state/task-digest-store.js";
-export {
-  type CreateSqliteTaskDigestStoreOptions,
-  createSqliteTaskDigestStore,
-} from "./local-state/sqlite/sqlite-task-digest-store.js";
-
 // Local State — message-pull cursor store (cutover C5: slimmed remnant of the
 // former mutable-entity delta sync; only the cursor the insert-only message pull
 // needs survives — §5).
@@ -500,9 +479,6 @@ export {
   type CreateSqliteMessageCursorStoreOptions,
   createSqliteMessageCursorStore,
 } from "./local-state/sync/sqlite/sqlite-message-cursor-store.js";
-export {
-  ensureMemoryVecTable,
-} from "./local-state/sqlite/migrations/index.js";
 
 // Local State — SQLite implementations (Phase 05)
 export {

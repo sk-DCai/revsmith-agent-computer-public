@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 6;
+export const LOCAL_STATE_SCHEMA_VERSION = 3;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -148,262 +148,28 @@ CREATE UNIQUE INDEX idx_messages_conv_external ON messages(conversation_id, exte
 CREATE INDEX idx_messages_run ON messages(agent_run_id, commit_seq);
 `;
 
-// P3 (mutable-entity delta sync): SQLite mirror tables for the user's own
-// conversations' tasks/approvals/schedules, plus the per-scope `sync_cursors`.
-// Unlike `messages` (insert-only, v2) these carry `rev` + `deleted_at` so the
-// delta apply rule can resolve last-write-by-rev and propagate tombstones
-// (contract §5). Kept byte-identical to `0003_sync_mirror.sql` (same convention
-// the v1/v2 consts follow — the package ships TS source, not bundled .sql).
+// Cutover C6 (v3 `message_cursor`): the per-conversation message-pull cursor.
+// This is the slim survivor of the deleted mutable-entity delta sync: the
+// insert-only message pull (the ONLY retained pull —
+// message-persistence-and-memory-changes.md §5) advances `last_seq` here so it
+// only fetches inserts it does not already have. `MessageCursorStore`
+// reads/writes this table.
 //
-// Derived counters (approvalCount / pendingApprovalCount / subTaskCount) are
-// deliberately NOT columns: they are server-recomputed projections, never
-// synced (contract §5). `request_id` is the echo-dedupe key for local-origin
-// rows pushed up then pulled back through Convex.
-const SYNC_MIRROR_SCHEMA_SQL = `
-CREATE TABLE sync_tasks (
-  task_id         TEXT PRIMARY KEY,
-  conversation_id TEXT    NOT NULL,
-  org_id          TEXT    NOT NULL,
-  status          TEXT    NOT NULL,
-  title           TEXT,
-  description     TEXT,
-  rev             INTEGER,
-  deleted_at      INTEGER,
-  payload_json    TEXT    NOT NULL,
-  request_id      TEXT,
-  updated_at      TEXT    NOT NULL
-);
-CREATE INDEX idx_sync_tasks_conv ON sync_tasks(conversation_id, updated_at);
-CREATE UNIQUE INDEX idx_sync_tasks_conv_request ON sync_tasks(conversation_id, request_id)
-  WHERE request_id IS NOT NULL;
-
-CREATE TABLE sync_approvals (
-  approval_id     TEXT PRIMARY KEY,
-  conversation_id TEXT    NOT NULL,
-  task_id         TEXT,
-  org_id          TEXT    NOT NULL,
-  status          TEXT    NOT NULL,
-  rev             INTEGER,
-  deleted_at      INTEGER,
-  payload_json    TEXT    NOT NULL,
-  request_id      TEXT,
-  updated_at      TEXT    NOT NULL
-);
-CREATE INDEX idx_sync_approvals_conv ON sync_approvals(conversation_id, updated_at);
-CREATE UNIQUE INDEX idx_sync_approvals_conv_request ON sync_approvals(conversation_id, request_id)
-  WHERE request_id IS NOT NULL;
-
-CREATE TABLE sync_schedules (
-  schedule_id     TEXT PRIMARY KEY,
-  employee_id     TEXT    NOT NULL,
-  org_id          TEXT    NOT NULL,
-  is_active       INTEGER NOT NULL,
-  rev             INTEGER,
-  deleted_at      INTEGER,
-  payload_json    TEXT    NOT NULL,
-  request_id      TEXT,
-  updated_at      TEXT    NOT NULL
-);
-CREATE INDEX idx_sync_schedules_emp ON sync_schedules(employee_id, updated_at);
-CREATE UNIQUE INDEX idx_sync_schedules_emp_request ON sync_schedules(employee_id, request_id)
-  WHERE request_id IS NOT NULL;
-
+// `last_rev` is retained nullable for the row shape but is never set
+// post-cutover (the mutable families that used it are gone). The dropped
+// mutable-mirror tables (`sync_tasks`/`sync_approvals`/`sync_schedules`) that
+// formerly shared this migration are deleted — tasks/approvals/schedules are
+// read live from Convex (C1) and written directly to Convex (C2/C3).
+//
+// Kept byte-identical to `0003_message_cursor.sql` (same convention the v1/v2
+// consts follow — the package ships TS source, not bundled .sql).
+const MESSAGE_CURSOR_SCHEMA_SQL = `
 CREATE TABLE sync_cursors (
   scope_key   TEXT PRIMARY KEY,
   last_rev    INTEGER,
   last_seq    INTEGER,
   updated_at  TEXT    NOT NULL
 );
-`;
-
-// P5 (memory sync mirror): SQLite mirror tables for the active org+employee's
-// memory — a base row table, an FTS5 lexical index, and a sqlite-vec vector
-// index — so desktop recall is local-first and offline-capable (contract §5;
-// memory-and-tasks.md "Recall execution"). Memory is a MUTABLE synced entity on
-// the same delta path as tasks/approvals/schedules (`rev` + `deleted_at`), plus
-// the embedding lifecycle + facet columns recall needs.
-//
-// The three tables are kept consistent by EXPLICIT writes in `applyMemoryRow`
-// (all three in one transaction), NOT triggers, so the apply is unit-testable
-// (P5 doc Risk 2b). A `memory_vec` row exists ONLY when `embedding_status =
-// 'ready'` and a vector is present; a tombstone removes from all three.
-//
-// Kept byte-identical to the CREATE statements in `0004_memory_mirror.sql`
-// (same convention v1/v2/v3 follow — the package ships TS source, not bundled
-// .sql). The `vec0`/`fts5` virtual tables require sqlite-vec + an FTS5-compiled
-// SQLite build loaded BEFORE this migration runs (see createSqliteStore).
-const MEMORY_MIRROR_SCHEMA_SQL = `
-CREATE TABLE memory_items (
-  memory_id         TEXT PRIMARY KEY,      -- Convex Id after sync, or local uuid pre-sync
-  org_id            TEXT    NOT NULL,
-  employee_id       TEXT    NOT NULL,      -- AI-employee retrieval axis (with org_id)
-  workspace_id      TEXT,                  -- facet (slug string, nullable)
-  channel           TEXT,                  -- facet (nullable / explicit per facet rules)
-  type              TEXT    NOT NULL,      -- fact | preference | procedure | rule | context
-  category          TEXT,                  -- business | preferences | people (user grouping)
-  content           TEXT    NOT NULL,
-  variants_json     TEXT,                  -- JSON array of alternate phrasings (FTS5 indexed)
-  confidence        REAL    NOT NULL,
-  pinned_by_user    INTEGER NOT NULL DEFAULT 0,
-  superseded_at     TEXT,                  -- ISO ms-string; non-null = superseded (filtered out)
-  embedding_status  TEXT,                  -- pending | ready | failed
-  embedding_version INTEGER,
-  rev               INTEGER,               -- server-assigned monotonic rev; NULL = local unsynced edit
-  deleted_at        INTEGER,               -- tombstone (server ms); NULL = live row
-  updated_at        TEXT    NOT NULL,
-  last_confirmed_at TEXT,
-  payload_json      TEXT    NOT NULL,      -- full renderable product slice for the memory tab
-  request_id        TEXT                   -- local-origin echo-dedupe key; NULL for cloud-origin
-);
-CREATE INDEX idx_memory_emp_active ON memory_items(employee_id, deleted_at, updated_at);
-CREATE UNIQUE INDEX idx_memory_emp_request ON memory_items(employee_id, request_id)
-  WHERE request_id IS NOT NULL;
-
-CREATE VIRTUAL TABLE memory_fts USING fts5(
-  content, variants, content='memory_items', content_rowid='rowid'
-);
-`;
-
-// The `memory_vec` vec0 virtual table is created SEPARATELY (not in the v4
-// migration body) by `ensureMemoryVecTable`, gated on the sqlite-vec extension
-// actually loading. This keeps the always-run migration (the FTS5 lexical floor
-// + base rows) from failing the whole DB open on a platform where the native
-// extension is missing (P5 doc: "if sqlite-vec cannot load, gate the vector
-// path — the FTS5 path + apply-transaction MUST be real"). The statement is
-// `IF NOT EXISTS` so it is idempotent across reopens.
-const MEMORY_VEC_TABLE_SQL = `
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
-  memory_id TEXT PRIMARY KEY, embedding float[1536]
-);
-`;
-
-/**
- * Create the `memory_vec` vec0 table when (and only when) the sqlite-vec
- * extension is loaded. Idempotent. Returns whether the table now exists (true
- * when the extension loaded and the create succeeded; false when the extension
- * is unavailable — recall then degrades to the FTS5 lexical floor only).
- *
- * Call this AFTER `runMigrations` on every open (the base v4 tables come from
- * the migration; this completes the trio when vectors are available).
- */
-export function ensureMemoryVecTable(store: SqliteStore): boolean {
-  if (!store.vectorExtensionLoaded()) return false;
-  try {
-    store.exec(MEMORY_VEC_TABLE_SQL);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// P6 (task system: signal-driven promotion + task digests): SQLite-local
-// two-phase digest flow. `task_digest_drafts` is the STRUCTURAL draft written
-// at task.endedAt (no LLM → immediate local UI record). `digest_jobs` is the
-// fill-job status table (queued | running | failed | done) with BOUNDED retry
-// `attempts`. A failed/permanently-failing fill leaves the draft + a `failed`
-// job here and NEVER writes a partial Convex digest (memory-and-tasks.md "Task
-// digests (LOCKED — final-only)"). Kept byte-identical to the CREATE statements
-// in `0005_task_digests.sql` (the package ships TS source, not bundled .sql).
-const TASK_DIGESTS_SCHEMA_SQL = `
-CREATE TABLE task_digest_drafts (
-  task_id         TEXT PRIMARY KEY,
-  conversation_id TEXT,
-  trigger_type    TEXT,
-  started_at      TEXT,
-  ended_at        TEXT,
-  outcome         TEXT,
-  apps_json       TEXT,
-  entities_json   TEXT,
-  artifacts_json  TEXT,
-  created_at      TEXT NOT NULL
-);
-
-CREATE TABLE digest_jobs (
-  job_id     TEXT PRIMARY KEY,
-  task_id    TEXT    NOT NULL,
-  status     TEXT    NOT NULL,
-  attempts   INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT,
-  updated_at TEXT    NOT NULL
-);
-CREATE INDEX idx_digest_jobs_status ON digest_jobs(status, updated_at);
-CREATE INDEX idx_digest_jobs_task ON digest_jobs(task_id);
-`;
-
-// P7 (entity graph mirror): SQLite mirror tables for the ORG-shared entity graph
-// (entities + memory↔entity links + entity↔entity relations + the precomputed
-// lookup) so OFFLINE recall has the graph floor (memory-and-tasks.md "Graph as
-// the third RRF stream"). Org-scoped (the graph is shared across AI employees —
-// Scope model LOCKED), unlike the employee-scoped memory mirror. Mutable synced
-// (`rev` + `deleted_at`). `weight` is server-DERIVED and recomputed locally — it
-// is NOT a last-write field on the delta DTO. Kept byte-identical to the CREATE
-// statements in `0006_entity_graph.sql` (same convention v1-v5 follow — the
-// package ships TS source, not bundled .sql).
-const ENTITY_GRAPH_SCHEMA_SQL = `
-CREATE TABLE graph_entities (
-  entity_id        TEXT PRIMARY KEY,      -- Convex Id after sync, or local uuid pre-sync
-  org_id           TEXT    NOT NULL,
-  type             TEXT    NOT NULL,      -- customer | person | deal | ... | file
-  name             TEXT    NOT NULL,
-  normalized_name  TEXT    NOT NULL,      -- dedupe key
-  aliases_json     TEXT,                  -- JSON array of alternate names
-  metadata_json    TEXT,                  -- JSON object of tool-output fields
-  rev              INTEGER,               -- server-assigned monotonic rev; NULL = local unsynced
-  deleted_at       INTEGER,               -- tombstone (server ms); NULL = live row
-  updated_at       TEXT    NOT NULL,
-  payload_json     TEXT    NOT NULL,
-  request_id       TEXT
-);
-CREATE INDEX idx_graph_entities_org ON graph_entities(org_id, deleted_at);
-CREATE INDEX idx_graph_entities_dedupe ON graph_entities(org_id, type, normalized_name);
-
-CREATE TABLE graph_links (
-  link_id          TEXT PRIMARY KEY,
-  org_id           TEXT    NOT NULL,
-  memory_id        TEXT    NOT NULL,
-  entity_id        TEXT    NOT NULL,
-  relation         TEXT    NOT NULL,      -- about | applies_to | derived_from | supersedes
-  weight           REAL    NOT NULL DEFAULT 0,  -- DERIVED (recomputed locally), not a last-write
-  rev              INTEGER,
-  deleted_at       INTEGER,
-  updated_at       TEXT    NOT NULL,
-  payload_json     TEXT    NOT NULL,
-  request_id       TEXT
-);
-CREATE INDEX idx_graph_links_org ON graph_links(org_id, deleted_at);
-CREATE INDEX idx_graph_links_entity ON graph_links(entity_id);
-CREATE INDEX idx_graph_links_memory ON graph_links(memory_id);
-
-CREATE TABLE graph_relations (
-  relation_id          TEXT PRIMARY KEY,
-  org_id               TEXT    NOT NULL,
-  from_entity_id       TEXT    NOT NULL,
-  to_entity_id         TEXT    NOT NULL,
-  relation             TEXT    NOT NULL,  -- works_at | reports_to | ... | related_to
-  weight               REAL    NOT NULL DEFAULT 0,  -- DERIVED (evidence count), not a last-write
-  source_message_ids_json TEXT,           -- JSON array (evidence the weight derives from)
-  stale                INTEGER NOT NULL DEFAULT 0,  -- 1 = invalidated by a supersession cascade
-  rev                  INTEGER,
-  deleted_at           INTEGER,
-  updated_at           TEXT    NOT NULL,
-  payload_json         TEXT    NOT NULL,
-  request_id           TEXT
-);
-CREATE INDEX idx_graph_relations_org ON graph_relations(org_id, deleted_at);
-CREATE INDEX idx_graph_relations_from ON graph_relations(from_entity_id);
-CREATE INDEX idx_graph_relations_to ON graph_relations(to_entity_id);
-
-CREATE TABLE graph_lookup (
-  entity_id   TEXT PRIMARY KEY,           -- precomputed entityId -> top-K memoryIds
-  org_id      TEXT    NOT NULL,
-  entries_json TEXT   NOT NULL,           -- JSON [{memoryId, weight}], best-first
-  rev         INTEGER,
-  deleted_at  INTEGER,
-  updated_at  TEXT    NOT NULL,
-  payload_json TEXT   NOT NULL,
-  request_id  TEXT
-);
-CREATE INDEX idx_graph_lookup_org ON graph_lookup(org_id, deleted_at);
 `;
 
 /**
@@ -416,10 +182,7 @@ CREATE INDEX idx_graph_lookup_org ON graph_lookup(org_id, deleted_at);
 export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
-  { version: 3, name: "sync_mirror", sql: SYNC_MIRROR_SCHEMA_SQL },
-  { version: 4, name: "memory_mirror", sql: MEMORY_MIRROR_SCHEMA_SQL },
-  { version: 5, name: "task_digests", sql: TASK_DIGESTS_SCHEMA_SQL },
-  { version: 6, name: "entity_graph", sql: ENTITY_GRAPH_SCHEMA_SQL },
+  { version: 3, name: "message_cursor", sql: MESSAGE_CURSOR_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({
