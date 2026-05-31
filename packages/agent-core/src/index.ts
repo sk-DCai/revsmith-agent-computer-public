@@ -350,6 +350,7 @@ export {
 export {
   createConvexProjectionWriter,
   type CreateConvexProjectionWriterOptions,
+  type ProjectionMutationRefs,
   type ProjectionRunMutation,
 } from "./projection/convex-projection-writer.js";
 

@@ -48,7 +48,6 @@
 // dedup field, the writer relies on Convex's own row-level checks; repeats
 // produce `not_found` or `validation` and are dropped from retry.
 
-import { api, internal } from "@revsmith/convex";
 import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
 import { err, ok, type Result } from "../shared/result.js";
 import type { PromotedTaskDraft } from "../task-promotion/promoted-task-draft.js";
@@ -85,8 +84,44 @@ export type ProjectionRunMutation = (
   args: unknown,
 ) => Promise<unknown>;
 
+// The mutation references the writer dispatches to. The caller (the
+// app/Convex layer, which already depends on `@revsmith/convex`) sources these
+// from the generated `internal.*` API and forwards them as opaque values.
+// agent-core never imports `@revsmith/convex`, so each ref is typed `unknown`
+// here — the Convex side re-validates args via `v.*` validators at the boundary,
+// and we don't want to leak Convex `FunctionReference` types into agent-core.
+//
+// Each field names exactly one `internal.<module>.<fn>` the writer calls:
+//   messagesInternalPersistBatch        → internal.messages.internalPersistBatch
+//   tasksInternalCreateForAgent         → internal.tasks.internalCreateForAgent
+//   tasksInternalUpdateProjection       → internal.tasks.internalUpdateProjection
+//   artifactsInternalCreatePreview      → internal.artifacts.internalCreatePreview
+//   approvalsInternalRequestFromWorkflow→ internal.approvals.internalRequestFromWorkflow
+//   outboxInternalEnqueue               → internal.outbox.internalEnqueue
+//   memoryInternalCreate                → internal.memory.internalCreate
+//   memoryInternalUpdate                → internal.memory.internalUpdate
+//   memoryInternalSupersede             → internal.memory.internalSupersede
+//   memoryInternalPin                   → internal.memory.internalPin
+//   memoryInternalUnpin                 → internal.memory.internalUnpin
+//   memoryInternalRemove                → internal.memory.internalRemove
+export interface ProjectionMutationRefs {
+  readonly messagesInternalPersistBatch: unknown;
+  readonly tasksInternalCreateForAgent: unknown;
+  readonly tasksInternalUpdateProjection: unknown;
+  readonly artifactsInternalCreatePreview: unknown;
+  readonly approvalsInternalRequestFromWorkflow: unknown;
+  readonly outboxInternalEnqueue: unknown;
+  readonly memoryInternalCreate: unknown;
+  readonly memoryInternalUpdate: unknown;
+  readonly memoryInternalSupersede: unknown;
+  readonly memoryInternalPin: unknown;
+  readonly memoryInternalUnpin: unknown;
+  readonly memoryInternalRemove: unknown;
+}
+
 export interface CreateConvexProjectionWriterOptions {
   readonly runMutation: ProjectionRunMutation;
+  readonly mutationRefs: ProjectionMutationRefs;
 }
 
 async function safeCall(
@@ -118,6 +153,7 @@ export function createConvexProjectionWriter(
   options: CreateConvexProjectionWriterOptions,
 ): ConvexProjectionWriter {
   const runMutation = options.runMutation;
+  const refs = options.mutationRefs;
 
   return {
     async writeMessageTimeline(
@@ -147,7 +183,7 @@ export function createConvexProjectionWriter(
               "commit.batch message_timeline requires agentRunId, commitSeq, and parts",
           });
         }
-        return safeCall(runMutation, internal.messages.internalPersistBatch, {
+        return safeCall(runMutation, refs.messagesInternalPersistBatch, {
           conversationId: input.conversationId,
           employeeId: input.employeeId,
           orgId: input.orgId,
@@ -200,7 +236,7 @@ export function createConvexProjectionWriter(
             message: "promoted task draft requires conversationId",
           });
         }
-        return safeCall(runMutation, internal.tasks.internalCreateForAgent, {
+        return safeCall(runMutation, refs.tasksInternalCreateForAgent, {
           orgId: input.orgId,
           employeeId: input.employeeId,
           conversationId: input.conversationId,
@@ -226,7 +262,7 @@ export function createConvexProjectionWriter(
         });
       }
       if (!input.taskId) return ok(undefined);
-      return safeCall(runMutation, internal.tasks.internalUpdateProjection, {
+      return safeCall(runMutation, refs.tasksInternalUpdateProjection, {
         orgId: input.orgId,
         taskId: input.taskId,
         status: input.status,
@@ -245,7 +281,7 @@ export function createConvexProjectionWriter(
       if (isArtifactDraft(input)) {
         return safeCall(
           runMutation,
-          internal.artifacts.internalCreatePreview,
+          refs.artifactsInternalCreatePreview,
           {
             orgId: input.orgId,
             employeeId: input.employeeId,
@@ -277,7 +313,7 @@ export function createConvexProjectionWriter(
           // `streaming` status until completion comes through.
           return safeCall(
             runMutation,
-            internal.artifacts.internalCreatePreview,
+            refs.artifactsInternalCreatePreview,
             {
               orgId: input.orgId,
               employeeId: input.employeeId,
@@ -338,7 +374,6 @@ export function createConvexProjectionWriter(
       // the write until Phase 13's local-state store creates the row
       // directly. Returning ok keeps the queue moving.
       void input;
-      void api;
       return err({
         kind: "validation",
         message:
@@ -367,7 +402,7 @@ export function createConvexProjectionWriter(
           // `args` object, which the Convex side does not accept.
           return safeCall(
             runMutation,
-            internal.approvals.internalRequestFromWorkflow,
+            refs.approvalsInternalRequestFromWorkflow,
             {
               orgId: input.orgId,
               ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
@@ -423,7 +458,7 @@ export function createConvexProjectionWriter(
       idempotencyKey: IdempotencyKey,
     ): Promise<Result<void, ProjectionError>> {
       if (input.kind === "approval_card") {
-        return safeCall(runMutation, internal.outbox.internalEnqueue, {
+        return safeCall(runMutation, refs.outboxInternalEnqueue, {
           orgId: input.orgId,
           conversationId: input.conversationId,
           kind: "approval_card",
@@ -442,7 +477,7 @@ export function createConvexProjectionWriter(
         // defensive.
         return ok(undefined);
       }
-      return safeCall(runMutation, internal.outbox.internalEnqueue, {
+      return safeCall(runMutation, refs.outboxInternalEnqueue, {
         orgId: input.orgId,
         conversationId: input.conversationId,
         kind: "assistant_message",
@@ -472,7 +507,7 @@ export function createConvexProjectionWriter(
               message: "memory create requires type, modality, and content",
             });
           }
-          return safeCall(runMutation, internal.memory.internalCreate, {
+          return safeCall(runMutation, refs.memoryInternalCreate, {
             orgId: input.orgId,
             employeeId: input.employeeId,
             type: input.type,
@@ -495,7 +530,7 @@ export function createConvexProjectionWriter(
           }
           // `confirm` is an update with no content change (bumps lastConfirmedAt
           // + rev). `update` carries the changed fields.
-          return safeCall(runMutation, internal.memory.internalUpdate, {
+          return safeCall(runMutation, refs.memoryInternalUpdate, {
             memoryId: input.memoryId,
             writtenBy: input.writtenBy,
             ...(input.content !== undefined && { content: input.content }),
@@ -514,7 +549,7 @@ export function createConvexProjectionWriter(
               message: "memory supersede requires memoryId and newContent",
             });
           }
-          return safeCall(runMutation, internal.memory.internalSupersede, {
+          return safeCall(runMutation, refs.memoryInternalSupersede, {
             memoryId: input.memoryId,
             writtenBy: input.writtenBy,
             newContent: input.newContent,
@@ -527,7 +562,7 @@ export function createConvexProjectionWriter(
           if (input.memoryId === undefined) {
             return err({ kind: "validation", message: "memory pin requires memoryId" });
           }
-          return safeCall(runMutation, internal.memory.internalPin, {
+          return safeCall(runMutation, refs.memoryInternalPin, {
             memoryId: input.memoryId,
             writtenBy: input.writtenBy,
           });
@@ -536,7 +571,7 @@ export function createConvexProjectionWriter(
           if (input.memoryId === undefined) {
             return err({ kind: "validation", message: "memory unpin requires memoryId" });
           }
-          return safeCall(runMutation, internal.memory.internalUnpin, {
+          return safeCall(runMutation, refs.memoryInternalUnpin, {
             memoryId: input.memoryId,
             writtenBy: input.writtenBy,
           });
@@ -545,7 +580,7 @@ export function createConvexProjectionWriter(
           if (input.memoryId === undefined) {
             return err({ kind: "validation", message: "memory delete requires memoryId" });
           }
-          return safeCall(runMutation, internal.memory.internalRemove, {
+          return safeCall(runMutation, refs.memoryInternalRemove, {
             memoryId: input.memoryId,
             writtenBy: input.writtenBy,
           });

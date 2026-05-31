@@ -1,10 +1,13 @@
-// `@revsmith/convex` exports `internal` as a recursive Proxy from
-// `convex/server` (`anyApi`). Each property access creates a new Proxy
-// instance, so direct equality comparison fails. We assert on the recorded
-// argument shape instead — the writer dispatches to the correct mutation
-// implicitly through the call.
+// W0-deps: agent-core no longer imports `@revsmith/convex`. The writer takes the
+// `internal.*` mutation refs as injected opaque values, so these tests pass
+// string sentinels in place of the generated refs. We assert on the recorded
+// argument shape forwarded to `runMutation` (not ref identity) — the writer
+// dispatches to the correct mutation implicitly through the call.
 import { describe, expect, it, vi } from "vitest";
-import { createConvexProjectionWriter } from "../convex-projection-writer.js";
+import {
+  createConvexProjectionWriter,
+  type ProjectionMutationRefs,
+} from "../convex-projection-writer.js";
 import type {
   ApprovalOrInterruptInput,
   ArtifactMetadataInput,
@@ -29,10 +32,30 @@ function idempotencyKey(): IdempotencyKey {
   return built;
 }
 
+// W0-deps: the writer no longer imports `@revsmith/convex`; it takes the
+// `internal.*` mutation refs as injected opaque values. We pass distinct string
+// sentinels in place of the generated refs. The assertions below only inspect
+// the args the writer forwards to `runMutation`, never the ref identity.
+const REFS: ProjectionMutationRefs = {
+  messagesInternalPersistBatch: "ref:messages.internalPersistBatch",
+  tasksInternalCreateForAgent: "ref:tasks.internalCreateForAgent",
+  tasksInternalUpdateProjection: "ref:tasks.internalUpdateProjection",
+  artifactsInternalCreatePreview: "ref:artifacts.internalCreatePreview",
+  approvalsInternalRequestFromWorkflow:
+    "ref:approvals.internalRequestFromWorkflow",
+  outboxInternalEnqueue: "ref:outbox.internalEnqueue",
+  memoryInternalCreate: "ref:memory.internalCreate",
+  memoryInternalUpdate: "ref:memory.internalUpdate",
+  memoryInternalSupersede: "ref:memory.internalSupersede",
+  memoryInternalPin: "ref:memory.internalPin",
+  memoryInternalUnpin: "ref:memory.internalUnpin",
+  memoryInternalRemove: "ref:memory.internalRemove",
+};
+
 describe("createConvexProjectionWriter", () => {
   it("routes task_or_project to internal.tasks.internalUpdateProjection with runtimeRequestId set to the idempotency key", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: TaskOrProjectInput = {
       eventType: "run.completed",
       orgId: "org-1",
@@ -57,7 +80,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("no-ops writeTaskOrProject when input has no taskId", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: TaskOrProjectInput = {
       eventType: "run.started",
       orgId: "org-1",
@@ -71,7 +94,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes direct promoted task drafts to internal.tasks.internalCreateForAgent", async () => {
     const runMutation = vi.fn().mockResolvedValue("task-1");
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const key = idempotencyKey();
     const result = await writer.writeTaskOrProject(
       {
@@ -110,7 +133,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes artifact draft creates to internal.artifacts.internalCreatePreview", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: ArtifactMetadataInput = {
       eventType: "artifact.created",
       orgId: "org-1",
@@ -137,7 +160,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("rejects streaming/complete artifacts when Convex Id<artifacts> is unavailable", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     for (const status of ["streaming", "complete", "failed"] as const) {
       const input: ArtifactMetadataInput = {
         eventType: "artifact.updated",
@@ -155,7 +178,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes direct artifact drafts to internal.artifacts.internalCreatePreview", async () => {
     const runMutation = vi.fn().mockResolvedValue("artifact-1");
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const result = await writer.writeArtifactMetadata(
       {
         orgId: "org-1",
@@ -199,7 +222,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes delivery_outbox assistant_message to internal.outbox.internalEnqueue with idempotency requestId", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: DeliveryOutboxInput = {
       orgId: "org-1",
       conversationId: "conv-1",
@@ -236,7 +259,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes delivery_outbox approval_card to internal.outbox.internalEnqueue", async () => {
     const runMutation = vi.fn().mockResolvedValue({ id: "outbox-1", deduped: false });
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: DeliveryOutboxInput = {
       orgId: "org-1",
       conversationId: "conv-1",
@@ -264,7 +287,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("rejects writeMessageTimeline because harness payload lacks message body", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: MessageTimelineInput = {
       eventType: "message.created",
       orgId: "org-1",
@@ -281,7 +304,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("rejects writeResultRefMetadata when the event lacks complete metadata", async () => {
     const runMutation = vi.fn().mockResolvedValue(null);
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: ResultRefMetadataInput = {
       eventType: "result-ref.created",
       orgId: "org-1",
@@ -296,7 +319,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("routes approval.requested to internal.approvals.internalRequestFromWorkflow", async () => {
     const runMutation = vi.fn().mockResolvedValue("appr-1");
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: ApprovalOrInterruptInput = {
       eventType: "approval.requested",
       orgId: "org-1",
@@ -330,7 +353,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("rejects approval.requested with no hookToken (validation error, no Convex call)", async () => {
     const runMutation = vi.fn();
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: ApprovalOrInterruptInput = {
       eventType: "approval.requested",
       orgId: "org-1",
@@ -345,7 +368,7 @@ describe("createConvexProjectionWriter", () => {
 
   it("rejects writeAuditEvent when no Convex target exists", async () => {
     const runMutation = vi.fn();
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: AuditEventInput = {
       eventType: "run.started",
       orgId: "org-1",
@@ -362,7 +385,7 @@ describe("createConvexProjectionWriter", () => {
     const runMutation = vi.fn().mockRejectedValue(
       Object.assign(new Error("validation failed"), { code: "VALIDATION" }),
     );
-    const writer = createConvexProjectionWriter({ runMutation });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
     const input: TaskOrProjectInput = {
       eventType: "run.completed",
       orgId: "org-1",

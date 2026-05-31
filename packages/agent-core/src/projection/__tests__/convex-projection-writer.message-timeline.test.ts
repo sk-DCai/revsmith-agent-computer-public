@@ -3,42 +3,42 @@
 // Per the P2 doc Test plan (agent-core): a batch maps to the correct
 // `internalPersistBatch` args with the right idempotency key; re-apply is a
 // no-op at the mapper level (same key → same dedupe arg).
+//
+// W0-deps: agent-core no longer imports `@revsmith/convex` — the writer takes
+// the `internal.*` mutation refs as injected opaque values. We construct it with
+// a string sentinel for `messagesInternalPersistBatch` and assert the writer
+// forwarded that exact ref to the injected `runMutation`.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import {
+  createConvexProjectionWriter,
+  type ProjectionMutationRefs,
+} from "../convex-projection-writer.js";
+import type { MessageTimelineInput } from "../event-mappers/family-inputs.js";
+import {
+  buildIdempotencyKey,
+  type IdempotencyKey,
+} from "../projection-writer-port.js";
 
-// `convex-projection-writer.ts` imports the generated `@revsmith/convex` API
-// for runtime `internal.*` mutation references. That generated module is not
-// resolvable in agent-core's unit-test environment (it lives in the convex
-// package's deployment build), so we mock it with a structural stand-in. The
-// writer only reads `internal.messages.internalPersistBatch` as an opaque
-// reference and forwards it to the injected `runMutation`, so the stand-in's
-// identity is all that matters.
-vi.mock("@revsmith/convex", () => ({
-  api: {},
-  internal: {
-    messages: { internalPersistBatch: "internal.messages.internalPersistBatch" },
-    tasks: {
-      internalCreateForAgent: "internal.tasks.internalCreateForAgent",
-      internalUpdateProjection: "internal.tasks.internalUpdateProjection",
-    },
-    artifacts: {
-      internalCreatePreview: "internal.artifacts.internalCreatePreview",
-    },
-    approvals: {
-      internalRequestFromWorkflow:
-        "internal.approvals.internalRequestFromWorkflow",
-    },
-    outbox: { internalEnqueue: "internal.outbox.internalEnqueue" },
-  },
-}));
-
-const { createConvexProjectionWriter } = await import(
-  "../convex-projection-writer.js"
-);
-const { buildIdempotencyKey } = await import("../projection-writer-port.js");
-type MessageTimelineInput =
-  import("../event-mappers/family-inputs.js").MessageTimelineInput;
-type IdempotencyKey = import("../projection-writer-port.js").IdempotencyKey;
+// Distinct string sentinels stand in for the opaque `internal.*` refs the app
+// layer injects in production. Only `messagesInternalPersistBatch` is exercised
+// here; the rest must be present to satisfy the `ProjectionMutationRefs` shape.
+const PERSIST_BATCH_REF = "ref:messages.internalPersistBatch";
+const REFS: ProjectionMutationRefs = {
+  messagesInternalPersistBatch: PERSIST_BATCH_REF,
+  tasksInternalCreateForAgent: "ref:tasks.internalCreateForAgent",
+  tasksInternalUpdateProjection: "ref:tasks.internalUpdateProjection",
+  artifactsInternalCreatePreview: "ref:artifacts.internalCreatePreview",
+  approvalsInternalRequestFromWorkflow:
+    "ref:approvals.internalRequestFromWorkflow",
+  outboxInternalEnqueue: "ref:outbox.internalEnqueue",
+  memoryInternalCreate: "ref:memory.internalCreate",
+  memoryInternalUpdate: "ref:memory.internalUpdate",
+  memoryInternalSupersede: "ref:memory.internalSupersede",
+  memoryInternalPin: "ref:memory.internalPin",
+  memoryInternalUnpin: "ref:memory.internalUnpin",
+  memoryInternalRemove: "ref:memory.internalRemove",
+};
 
 function key(agentRunId: string, commitSeq: number): IdempotencyKey {
   const built = buildIdempotencyKey({
@@ -90,6 +90,7 @@ describe("writeMessageTimeline — commit batch (P2)", () => {
         calls.push({ ref, args: args as Record<string, unknown> });
         return [];
       },
+      mutationRefs: REFS,
     });
 
     const idempotencyKey = key("run_1", 1);
@@ -100,6 +101,8 @@ describe("writeMessageTimeline — commit batch (P2)", () => {
 
     expect(result.ok).toBe(true);
     expect(calls.length).toBe(1);
+    // The writer forwarded the injected persist-batch ref.
+    expect(calls[0]!.ref).toBe(PERSIST_BATCH_REF);
     const args = calls[0]!.args;
     expect(args.conversationId).toBe("conv_1");
     expect(args.employeeId).toBe("emp_1");
@@ -122,6 +125,7 @@ describe("writeMessageTimeline — commit batch (P2)", () => {
         requestIds.push((args as Record<string, unknown>).requestId);
         return [];
       },
+      mutationRefs: REFS,
     });
 
     const idempotencyKey = key("run_1", 1);
@@ -141,6 +145,7 @@ describe("writeMessageTimeline — commit batch (P2)", () => {
       runMutation: async () => {
         throw new Error("should not be called");
       },
+      mutationRefs: REFS,
     });
     const result = await writer.writeMessageTimeline(
       {
