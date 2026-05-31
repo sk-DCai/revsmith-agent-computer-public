@@ -11,6 +11,11 @@ export {
   type DurableAgentSession,
 } from "./runtime/durable-agent-session.js";
 export {
+  type CreateToolLoopAgentSessionConfig,
+  createToolLoopAgentSession,
+  type ToolLoopAgentSession,
+} from "./runtime/tool-loop-agent-session.js";
+export {
   type HarnessError,
   HarnessErrorSchema,
   toHarnessError,
@@ -128,6 +133,9 @@ export {
   type PipeDurableAgentStreamToLedgerArgs,
   type PipeDurableAgentStreamToLedgerResult,
   pipeDurableAgentStreamToLedger,
+  type PipeUiMessageStreamToLedgerArgs,
+  type PipeUiMessageStreamToLedgerResult,
+  pipeUiMessageStreamToLedger,
 } from "./stream/writable-bridge.js";
 
 // Hooks

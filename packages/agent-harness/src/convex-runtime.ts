@@ -64,6 +64,16 @@ export {
   type WorkflowRunId,
   WorkflowRunIdSchema,
 } from "./runtime/run-config.js";
+// Tool-loop agent session — the Convex-safe runtime wrapper (wraps `ai`'s
+// `ToolLoopAgent`, NOT `@workflow/ai`'s `DurableAgent`). This is the runtime the
+// W4 cloud action constructs. `durable-agent-session` is deliberately EXCLUDED
+// from this barrel (it pulls `@workflow/ai`); `tool-loop-agent-session` is its
+// cloud-safe counterpart — pure `ai` + local safe modules, no native surface.
+export {
+  type CreateToolLoopAgentSessionConfig,
+  createToolLoopAgentSession,
+  type ToolLoopAgentSession,
+} from "./runtime/tool-loop-agent-session.js";
 
 // === Events ================================================================
 export {
@@ -150,6 +160,12 @@ export {
   type PipeDurableAgentStreamToLedgerArgs,
   type PipeDurableAgentStreamToLedgerResult,
   pipeDurableAgentStreamToLedger,
+  // Readable-pull ledger bridge (ToolLoopAgent runtime, W3). This is what W4's
+  // Convex action uses to drain `ToolLoopAgent.stream(...).toUIMessageStream()`
+  // into the ledger. Same event mapping as the writable-push sibling.
+  type PipeUiMessageStreamToLedgerArgs,
+  type PipeUiMessageStreamToLedgerResult,
+  pipeUiMessageStreamToLedger,
 } from "./stream/writable-bridge.js";
 
 // === Hooks (tokens + interrupt envelope) ===================================
