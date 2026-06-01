@@ -135,9 +135,8 @@ describe("createToolLoopAgentSession", () => {
     // SURPRISE vs the plan: in ai@6.0.188 `ToolLoopAgent.stream(...)` resolves to
     // a `Promise<StreamTextResult>` (not the sync `StreamTextResult` the plan
     // assumed). The PULL contract still holds: await it, then `toUIMessageStream()`.
-    // There is NO `writable` parameter. The bare (un-narrowed) ToolLoopAgent also
-    // requires an `options` call-option bag alongside the prompt, so we pass `{}`.
-    const streamResult = await result.value.stream({ prompt: "hi", options: {} });
+    // There is NO `writable` parameter.
+    const streamResult = await result.value.stream({ prompt: "hi" });
     expect(typeof streamResult.toUIMessageStream).toBe("function");
     const chunks = await collectUiChunks(
       streamResult.toUIMessageStream<UIMessage>(),
@@ -160,7 +159,6 @@ describe("W3 stream inversion: pull bridge == push bridge (ledger parity)", () =
     if (sessionResult.isErr()) return;
     const streamResult = await sessionResult.value.stream({
       prompt: "say hello",
-      options: {},
     });
     const uiChunks = await collectUiChunks(
       streamResult.toUIMessageStream<UIMessage>(),

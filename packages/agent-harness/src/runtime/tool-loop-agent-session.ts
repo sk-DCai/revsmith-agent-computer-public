@@ -23,7 +23,7 @@ import { type AgentRunId } from "./run-config.js";
 
 export interface CreateToolLoopAgentSessionConfig<TTools extends ToolSet = ToolSet> {
   readonly agentRunId: AgentRunId;
-  readonly agentOptions: ToolLoopAgentSettings<TTools>;
+  readonly agentOptions: ToolLoopAgentSettings<never, TTools>;
 }
 
 export interface ToolLoopAgentSession<TTools extends ToolSet = ToolSet> {
@@ -35,17 +35,17 @@ export interface ToolLoopAgentSession<TTools extends ToolSet = ToolSet> {
   // `ToolLoopAgentCallSettings & Prompt`; the result is the pull-based
   // `StreamTextResult` — there is NO `writable` parameter.
   stream(
-    options: Parameters<ToolLoopAgent<TTools>["stream"]>[0],
-  ): ReturnType<ToolLoopAgent<TTools>["stream"]>;
-  getAgent(): ToolLoopAgent<TTools>;
+    options: Parameters<ToolLoopAgent<never, TTools>["stream"]>[0],
+  ): ReturnType<ToolLoopAgent<never, TTools>["stream"]>;
+  getAgent(): ToolLoopAgent<never, TTools>;
 }
 
 export function createToolLoopAgentSession<TTools extends ToolSet = ToolSet>(
   config: CreateToolLoopAgentSessionConfig<TTools>,
 ): Result<ToolLoopAgentSession<TTools>, HarnessError> {
-  let agent: ToolLoopAgent<TTools>;
+  let agent: ToolLoopAgent<never, TTools>;
   try {
-    agent = new ToolLoopAgent<TTools>(config.agentOptions);
+    agent = new ToolLoopAgent<never, TTools>(config.agentOptions);
   } catch (cause: unknown) {
     return err(toHarnessError(cause));
   }
@@ -55,7 +55,7 @@ export function createToolLoopAgentSession<TTools extends ToolSet = ToolSet>(
     stream(options) {
       return agent.stream(options);
     },
-    getAgent(): ToolLoopAgent<TTools> {
+    getAgent(): ToolLoopAgent<never, TTools> {
       return agent;
     },
   };

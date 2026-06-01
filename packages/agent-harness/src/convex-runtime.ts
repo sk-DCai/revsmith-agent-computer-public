@@ -74,6 +74,20 @@ export {
   createToolLoopAgentSession,
   type ToolLoopAgentSession,
 } from "./runtime/tool-loop-agent-session.js";
+// Cloud message-boundary persistence (W4). Splits a `toUIMessageStream()`
+// readable into per-message segments and persists ONE commit.batch part per
+// finalized assistant message via the injected sink — the StreamWriter-tee
+// persistence path the cloud action wires to `internal.messages.
+// internalPersistBatch`. The turn loop's own `writeMessageTimeline` path is
+// the dead `message.created` one; THIS is where cloud persistence happens.
+export {
+  type CommitBatchPersistArgs,
+  type CommitBatchPersistPart,
+  type CommitBatchPersistSink,
+  persistFinalizedAssistantMessages,
+  type PersistFinalizedMessagesArgs,
+  type PersistFinalizedMessagesResult,
+} from "./runtime/cloud-message-persistence.js";
 
 // === Events ================================================================
 export {
