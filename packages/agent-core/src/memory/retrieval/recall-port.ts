@@ -32,8 +32,71 @@ export const RecalledCandidateSchema = z.object({
 
 export type RecalledCandidate = z.infer<typeof RecalledCandidateSchema>;
 
+export const RecalledEvidenceSourceRefSchema = z.object({
+  kind: z.enum([
+    "message",
+    "tool_call",
+    "result_ref",
+    "artifact",
+    "file_event",
+    "command_run",
+    "saas_object",
+    "part",
+  ]),
+  id: z.string().min(1),
+  partId: z.string().nullable().optional(),
+});
+
+export const RecalledEvidenceEntityMentionSchema = z.object({
+  text: z.string().min(1),
+  typeHint: z
+    .enum([
+      "customer",
+      "person",
+      "deal",
+      "product",
+      "campaign",
+      "document",
+      "channel",
+      "app",
+      "concept",
+      "file",
+    ])
+    .nullable()
+    .optional(),
+});
+
+export const RecalledEvidenceSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum([
+    "message",
+    "tool_trace",
+    "file_event",
+    "artifact",
+    "command_run",
+    "saas_object",
+  ]),
+  title: z.string(),
+  text: z.string(),
+  entityMentions: z.array(RecalledEvidenceEntityMentionSchema),
+  paths: z.array(z.string()),
+  apps: z.array(z.string()),
+  externalIds: z.array(z.string()),
+  sourceRefs: z.array(RecalledEvidenceSourceRefSchema),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  score: z.number(),
+  conversationId: z.string().min(1),
+  taskId: z.string().nullable().optional(),
+  workspaceId: z.string().nullable().optional(),
+  channel: z.string().nullable().optional(),
+});
+
+export type RecalledEvidence = z.infer<typeof RecalledEvidenceSchema>;
+
 export const RecallResultSchema = z.object({
   candidates: z.array(RecalledCandidateSchema),
+  evidence: z.array(RecalledEvidenceSchema),
   vectorIncluded: z.boolean(),
 });
 

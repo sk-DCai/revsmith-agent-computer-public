@@ -31,7 +31,18 @@ import type {
 } from "../memory/memory-store-port.js";
 import type { MemoryScope } from "../memory/scope.js";
 import type { RuntimeIdentityContext } from "../employees/identity-context.js";
+import type {
+  EvidenceCaptureInput,
+  EvidenceCapturePort,
+  EvidenceToolCallFinishEvent,
+} from "../memory/evidence-capture.js";
 import type { AssembledPart, InboundAttachment } from "./attachment-parts.js";
+
+export type {
+  EvidenceCaptureInput,
+  EvidenceCapturePort,
+  EvidenceToolCallFinishEvent,
+} from "../memory/evidence-capture.js";
 
 // ---------------------------------------------------------------------------
 // Public input contract
@@ -200,6 +211,7 @@ export interface AgentStreamInput {
   readonly experimentalContext: RuntimeIdentityContext;
   readonly prepareStep?: PrepareStepCallback;
   readonly onStepFinish?: OnStepFinishCallback;
+  readonly onToolCallFinish?: OnToolCallFinishCallback;
 }
 
 /** Subset of the AI SDK `prepareStep` callback the loop needs. */
@@ -218,6 +230,11 @@ export type OnStepFinishCallback = (step: {
   readonly toolCalls?: readonly unknown[];
   readonly toolResults?: readonly unknown[];
 }) => Promise<void>;
+
+/** Runtime-neutral shape for successful/failed tool execution callbacks. */
+export type OnToolCallFinishCallback = (
+  event: EvidenceToolCallFinishEvent,
+) => Promise<void>;
 
 /** Accumulated stream result. */
 export interface AgentStreamResult {
@@ -254,17 +271,81 @@ export interface Cancellation {
   getReason(): Promise<string | null>;
 }
 
+export interface MemorySourceRef {
+  readonly kind:
+    | "message"
+    | "tool_call"
+    | "result_ref"
+    | "artifact"
+    | "file_event"
+    | "command_run"
+    | "saas_object"
+    | "part";
+  readonly id: string;
+  readonly partId?: string | null;
+}
+
+export interface DurableMemorySnippet {
+  readonly kind?: "durable";
+  readonly text: string;
+  readonly score?: number;
+}
+
+export interface EvidenceMemorySnippet {
+  readonly kind: "evidence";
+  readonly text: string;
+  readonly title?: string;
+  readonly score?: number;
+  readonly evidenceKind?:
+    | "message"
+    | "tool_trace"
+    | "file_event"
+    | "artifact"
+    | "command_run"
+    | "saas_object";
+  readonly entityMentions?: readonly {
+    readonly text: string;
+    readonly typeHint?:
+      | "customer"
+      | "person"
+      | "deal"
+      | "product"
+      | "campaign"
+      | "document"
+      | "channel"
+      | "app"
+      | "concept"
+      | "file"
+      | null;
+  }[];
+  readonly paths?: readonly string[];
+  readonly apps?: readonly string[];
+  readonly externalIds?: readonly string[];
+  readonly sourceRefs?: readonly MemorySourceRef[];
+  readonly createdAt?: number;
+  readonly conversationId?: string;
+  readonly taskId?: string | null;
+}
+
+export type MemoryRecallSnippet =
+  | DurableMemorySnippet
+  | EvidenceMemorySnippet;
+
 /** Memory read port — retrieves digest/recall snippets for prompt assembly. */
 export interface MemoryReadPort {
   /**
-   * Lightweight RAG-style recall used to seed the system prompt's
-   * `Memory/RAG snippets` block. Returning an empty array is fine.
+   * Lightweight recall used to seed the system prompt's durable memory and
+   * recent evidence blocks. Returning an empty array is fine.
    */
   recallDigest(input: {
     readonly scope: MemoryScope;
     readonly query: string;
     readonly limit: number;
-  }): Promise<readonly { readonly text: string; readonly score?: number }[]>;
+    readonly conversationId?: string;
+    readonly taskId?: string;
+    readonly workspaceId?: string;
+    readonly channel?: string;
+  }): Promise<readonly MemoryRecallSnippet[]>;
 
   /** Structured memory lookup used by tool runtimes (passthrough). */
   search(params: MemorySearchParams): Promise<readonly MemoryItem[]>;
@@ -389,10 +470,7 @@ export interface PromptBuilderInput {
   readonly conversationId: string;
   readonly taskId?: string;
   readonly userPrompt: string;
-  readonly digestSnippets: readonly {
-    readonly text: string;
-    readonly score?: number;
-  }[];
+  readonly digestSnippets: readonly MemoryRecallSnippet[];
   readonly designSystem: string | null;
   readonly skillContextSection: string | null;
 }
@@ -425,6 +503,11 @@ export interface RunAgentTurnPorts {
   readonly designSystem: DesignSystemProvider;
   readonly billing: BillingMeter;
   readonly artifactPromotion: ArtifactPromotionPort;
+  /**
+   * Optional evidence capture sink. When omitted, the loop skips evidence
+   * writes. When present, writes are best-effort and never fail the turn.
+   */
+  readonly evidenceCapture?: EvidenceCapturePort;
   readonly logger: Logger;
   /**
    * Optional. When omitted, the loop uses the built-in compact prompt

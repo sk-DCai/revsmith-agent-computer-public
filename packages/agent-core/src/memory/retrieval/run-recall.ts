@@ -13,7 +13,7 @@
 //
 // 0 LLM calls. Pure policy beyond the injected port.
 
-import type { RecallPort, RecallRequest } from "./recall-port.js";
+import type { RecallPort, RecallRequest, RecallResult } from "./recall-port.js";
 import {
   selectWeightedCandidates,
   type FusedCandidate,
@@ -43,6 +43,7 @@ export interface RunRecallInput {
 
 export interface RunRecallResult {
   readonly items: readonly WeightedCandidate[];
+  readonly evidence: RecallResult["evidence"];
   /** True when the vector stream folded into this turn (diagnostic). */
   readonly vectorIncluded: boolean;
 }
@@ -76,5 +77,9 @@ export async function runRecall(
   const candidates: readonly FusedCandidate[] = result.candidates;
   const items = selectWeightedCandidates(candidates, context, input.select);
 
-  return { items, vectorIncluded: result.vectorIncluded };
+  return {
+    items,
+    evidence: result.evidence,
+    vectorIncluded: result.vectorIncluded,
+  };
 }

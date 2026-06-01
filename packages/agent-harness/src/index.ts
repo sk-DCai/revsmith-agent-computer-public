@@ -287,8 +287,11 @@ export {
   type ToolRegistryListFilter,
 } from "./tools/registry.js";
 export {
+  attachToolResultSummarizer,
   type BuildToolDescriptorArgs,
   buildToolDescriptor,
+  getToolResultSummarizer,
+  TOOL_RESULT_SUMMARIZER_PROPERTY,
   type ToolAccessMode,
   ToolAccessModeSchema,
   type ToolClass,
@@ -298,10 +301,16 @@ export {
   ToolDescriptorSchema,
   type ToolDisplayMetadata,
   ToolDisplayMetadataSchema,
+  type ToolEvidenceEntityMention,
+  type ToolEvidenceEntityTypeHint,
+  type ToolEvidenceSummaryKind,
+  type ToolResultEvidenceSummary,
   type ToolResultPolicy,
   ToolResultPolicySchema,
+  type ToolResultSummarizer,
   type ToolRuntimeLocation,
   ToolRuntimeLocationSchema,
+  type ToolWithResultSummarizer,
 } from "./tools/tool-contract.js";
 export {
   type ToolCall,

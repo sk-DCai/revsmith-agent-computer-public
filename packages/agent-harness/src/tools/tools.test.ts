@@ -18,8 +18,11 @@ import {
   type ToolAdapter,
 } from "./registry.js";
 import {
+  attachToolResultSummarizer,
   buildToolDescriptor,
+  getToolResultSummarizer,
   type ToolDescriptor,
+  ToolDescriptorSchema,
 } from "./tool-contract.js";
 import type { ToolExecutionContext } from "./tool-execution-context.js";
 
@@ -103,6 +106,39 @@ describe("buildToolDescriptor", () => {
       outputSchema: z.unknown(),
     });
     expect(built.isErr()).toBe(true);
+  });
+
+  it("keeps summarizeResult as TS-only descriptor data", () => {
+    const built = buildToolDescriptor<{ path: string }, { path: string }>({
+      name: "summary_tool",
+      description: "summarizes output",
+      approvalRef: "approval:default",
+      runtimeLocation: "workflow_step",
+      toolClass: "local_compute",
+      accessMode: "read",
+      display: { title: "Summary", category: "test", cardKind: "generic" },
+      resultPolicy: { inlinePreferred: true, redactionRules: [] },
+      inputSchema: z.object({ path: z.string() }),
+      outputSchema: z.object({ path: z.string() }),
+      summarizeResult: (input, output) => ({
+        title: `Read ${output.path}`,
+        text: `Read ${output.path}`,
+        paths: [input.path, output.path],
+      }),
+    });
+    expect(built.isOk()).toBe(true);
+    if (built.isErr()) return;
+    expect(built.value.summarizeResult).toBeDefined();
+    expect("summarizeResult" in built.value.metadata).toBe(false);
+    expect(ToolDescriptorSchema.safeParse(built.value.metadata).success).toBe(true);
+  });
+
+  it("attaches and reads a non-enumerable tool result summarizer", () => {
+    const tool = { execute: async () => ({ ok: true }) };
+    const summarizer = () => ({ title: "done", text: "done" });
+    attachToolResultSummarizer(tool, summarizer);
+    expect(getToolResultSummarizer(tool)).toBe(summarizer);
+    expect(Object.keys(tool)).toEqual(["execute"]);
   });
 });
 

@@ -29,9 +29,21 @@
 // vendor APIs only through the typed `ai` package types and the supplied
 // ports.
 
-import type { ModelMessage, UserContent, UIMessage } from "ai";
+import type { ModelMessage, ToolSet, UserContent, UIMessage } from "ai";
+import {
+  getToolResultSummarizer,
+  type ToolResultEvidenceSummary,
+} from "@revsmith/agent-harness/convex-runtime";
 import { z } from "zod";
 import { buildRuntimeIdentityContext } from "../employees/identity-context.js";
+import {
+  type EvidenceCaptureInput,
+  type EvidenceCapturePort,
+  type EvidenceToolCallFinishEvent,
+  projectToolFinishEvidence,
+  projectUserMessageEvidence,
+} from "../memory/evidence-capture.js";
+import { renderMemoryContextPrompt } from "../prompts/memory-context-prompt.js";
 import { err, ok, type Result } from "../shared/result.js";
 import { assembleUserContent } from "./attachment-parts.js";
 import { buildIdempotencyKey } from "../projection/projection-writer-port.js";
@@ -65,6 +77,7 @@ export interface RunAgentTurnOptions {
   readonly maxOutputTokens?: number;
   readonly maxSteps?: number;
   readonly digestLimit?: number;
+  readonly now?: () => number;
   /**
    * Hook called whenever the loop detects a tool step finished. The runtime
    * wrapper can use this to update its own task projection or audit.
@@ -101,6 +114,7 @@ export async function runAgentTurn(
   const maxOutputTokens = options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const digestLimit = options.digestLimit ?? DEFAULT_DIGEST_LIMIT;
+  const now = options.now ?? ((): number => Date.now());
 
   const logger = ports.logger;
   const runId = ports.runtimeMetadata.getRunId();
@@ -113,6 +127,21 @@ export async function runAgentTurn(
     userId: input.userId ?? null,
     conversationId: input.conversationId,
     taskId: input.taskId ?? null,
+  });
+
+  await captureEvidenceBestEffort({
+    logger,
+    port: ports.evidenceCapture,
+    input: projectUserMessageEvidence({
+      employeeId: input.employeeId,
+      conversationId: input.conversationId,
+      ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+      messageId: input.inputMessageId,
+      prompt: input.prompt,
+      hasAttachments: input.hasAttachments,
+      createdAt: now(),
+    }),
+    runId,
   });
 
   // 1. Early cancellation check.
@@ -218,6 +247,8 @@ export async function runAgentTurn(
         },
         query: input.prompt,
         limit: digestLimit,
+        conversationId: input.conversationId,
+        ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       }),
     ),
   ]);
@@ -262,6 +293,42 @@ export async function runAgentTurn(
     });
   }
   const availableToolNames = Object.keys(tools);
+  const capturedToolFinishKeys = new Set<string>();
+  const onToolCallFinish =
+    ports.evidenceCapture === undefined
+      ? undefined
+      : async (event: EvidenceToolCallFinishEvent): Promise<void> => {
+          if (!event.success) return;
+          const key = `${runId}:${event.toolCall.toolCallId}`;
+          if (capturedToolFinishKeys.has(key)) return;
+          capturedToolFinishKeys.add(key);
+          const summary = summarizeToolResultForEvidence({
+            tool: tools[event.toolCall.toolName],
+            event,
+            logger,
+            runId,
+          });
+          const evidence = projectToolFinishEvidence({
+            employeeId: input.employeeId,
+            conversationId: input.conversationId,
+            ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
+            agentRunId: runId,
+            event,
+            ...(summary !== null ? { summary } : {}),
+            createdAt: now(),
+          });
+          if (evidence === null) return;
+          await captureEvidenceBestEffort({
+            logger,
+            port: ports.evidenceCapture,
+            input: evidence,
+            runId,
+          });
+        };
+  const streamTools =
+    onToolCallFinish === undefined
+      ? tools
+      : wrapToolsWithToolFinishCallback(tools, onToolCallFinish, now);
 
   // 8. Cancellation check before kicking the model stream.
   const preStreamCancel = await checkCancellation(ports);
@@ -286,7 +353,7 @@ export async function runAgentTurn(
       modelId,
       instructions,
       messages: seedMessages,
-      tools,
+      tools: streamTools,
       maxOutputTokens,
       maxSteps,
       experimentalContext: identity,
@@ -320,6 +387,7 @@ export async function runAgentTurn(
           await options.onToolStepFinish(toolNames);
         }
       },
+      ...(onToolCallFinish !== undefined ? { onToolCallFinish } : {}),
     });
   } catch (cause) {
     return err({
@@ -581,6 +649,209 @@ async function safeCall<T>(
   }
 }
 
+async function captureEvidenceBestEffort(args: {
+  readonly logger: Logger;
+  readonly port: EvidenceCapturePort | undefined;
+  readonly input: EvidenceCaptureInput;
+  readonly runId: string;
+}): Promise<void> {
+  if (args.port === undefined) return;
+  try {
+    const result = await args.port.upsert(args.input);
+    if (!result.ok) {
+      args.logger.warn("evidenceCapture.upsert returned err", {
+        runId: args.runId,
+        sourceKey: args.input.sourceKey,
+        error: result.error.message,
+      });
+    }
+  } catch (cause) {
+    args.logger.warn("evidenceCapture.upsert threw", {
+      runId: args.runId,
+      sourceKey: args.input.sourceKey,
+      error: errorMessage(cause),
+    });
+  }
+}
+
+function summarizeToolResultForEvidence(args: {
+  readonly tool: unknown;
+  readonly event: EvidenceToolCallFinishEvent;
+  readonly logger: Logger;
+  readonly runId: string;
+}): ToolResultEvidenceSummary | null {
+  if (!args.event.success) return null;
+  const summarizer = getToolResultSummarizer(args.tool);
+  if (summarizer === undefined) return null;
+  try {
+    return (
+      summarizer(args.event.toolCall.input, args.event.output) ?? null
+    );
+  } catch (cause) {
+    args.logger.warn("tool summarizeResult failed", {
+      runId: args.runId,
+      toolName: args.event.toolCall.toolName,
+      error: errorMessage(cause),
+    });
+    return null;
+  }
+}
+
+function wrapToolsWithToolFinishCallback(
+  tools: ToolSet,
+  callback: (event: EvidenceToolCallFinishEvent) => Promise<void>,
+  now: () => number,
+): ToolSet {
+  const wrapped: Record<string, unknown> = {};
+  let fallbackToolCallSeq = 0;
+  for (const [toolName, tool] of Object.entries(tools)) {
+    const executable = tool as { readonly execute?: unknown };
+    if (typeof executable.execute !== "function") {
+      wrapped[toolName] = tool;
+      continue;
+    }
+    const execute = executable.execute as (
+      input: unknown,
+      options?: unknown,
+    ) => unknown;
+    wrapped[toolName] = {
+      ...tool,
+      execute(input: unknown, options?: unknown): unknown {
+        const startedAt = now();
+        const toolCallId =
+          toolCallIdFromOptions(options) ??
+          `${toolName}:unknown:${fallbackToolCallSeq += 1}`;
+        const baseEvent = {
+          toolCall: {
+            toolCallId,
+            toolName,
+            input,
+          },
+        };
+        try {
+          const result = execute(input, options);
+          if (isAsyncIterable(result)) {
+            return wrapToolAsyncIterable(
+              result,
+              baseEvent,
+              startedAt,
+              now,
+              callback,
+            );
+          }
+          if (isPromiseLike(result)) {
+            return result.then(
+              async (output) => {
+                await callback({
+                  ...baseEvent,
+                  success: true,
+                  output,
+                  durationMs: now() - startedAt,
+                });
+                return output;
+              },
+              async (caught: unknown) => {
+                await callback({
+                  ...baseEvent,
+                  success: false,
+                  error: caught,
+                  durationMs: now() - startedAt,
+                });
+                throw caught;
+              },
+            );
+          }
+          void callback({
+            ...baseEvent,
+            success: true,
+            output: result,
+            durationMs: now() - startedAt,
+          }).catch(() => undefined);
+          return result;
+        } catch (caught) {
+          void callback({
+            ...baseEvent,
+            success: false,
+            error: caught,
+            durationMs: now() - startedAt,
+          }).catch(() => undefined);
+          throw caught;
+        }
+      },
+    };
+  }
+  return wrapped as ToolSet;
+}
+
+function isPromiseLike<T = unknown>(value: unknown): value is PromiseLike<T> {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+async function* wrapToolAsyncIterable(
+  iterable: AsyncIterable<unknown>,
+  baseEvent: {
+    readonly toolCall: {
+      readonly toolCallId: string;
+      readonly toolName: string;
+      readonly input: unknown;
+    };
+  },
+  startedAt: number,
+  now: () => number,
+  callback: (event: EvidenceToolCallFinishEvent) => Promise<void>,
+): AsyncIterable<unknown> {
+  let output: unknown;
+  try {
+    for await (const part of iterable) {
+      output = part;
+      yield part;
+    }
+    await callback({
+      ...baseEvent,
+      success: true,
+      output,
+      durationMs: now() - startedAt,
+    });
+  } catch (caught) {
+    await callback({
+      ...baseEvent,
+      success: false,
+      error: caught,
+      durationMs: now() - startedAt,
+    });
+    throw caught;
+  }
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Symbol.asyncIterator in value &&
+    typeof (value as { [Symbol.asyncIterator]?: unknown })[
+      Symbol.asyncIterator
+    ] === "function"
+  );
+}
+
+function toolCallIdFromOptions(options: unknown): string | null {
+  if (options && typeof options === "object") {
+    const record = options as {
+      readonly toolCallId?: unknown;
+      readonly id?: unknown;
+    };
+    const explicit = record.toolCallId ?? record.id;
+    if (typeof explicit === "string" && explicit.trim().length > 0) {
+      return explicit.trim();
+    }
+  }
+  return null;
+}
+
 async function resolvePrompt(
   builder: PromptBuilder | undefined,
   input: PromptBuilderInput,
@@ -720,13 +991,13 @@ function extractMemoryCandidatesFromPrompt(prompt: string): string[] {
 }
 
 function buildDefaultInstructions(input: PromptBuilderInput): string {
-  const digestBullets =
-    input.digestSnippets.length > 0
-      ? input.digestSnippets
-          .slice(0, 5)
-          .map((snippet) => `- ${snippet.text}`)
-          .join("\n")
-      : "(no relevant memory/RAG snippets found)";
+  const memoryContextBlock = renderMemoryContextPrompt({
+    snippets: input.digestSnippets,
+    options: {
+      durableLimit: DEFAULT_DIGEST_LIMIT,
+      evidenceLimit: DEFAULT_DIGEST_LIMIT,
+    },
+  });
   const designBlock = input.designSystem
     ? `\nDesign system:\n${input.designSystem}\n`
     : "";
@@ -738,8 +1009,7 @@ function buildDefaultInstructions(input: PromptBuilderInput): string {
     `Employee: ${input.employeeId}.`,
     `Conversation: ${input.conversationId}.`,
     "",
-    "Memory/RAG snippets (most relevant first):",
-    digestBullets,
+    memoryContextBlock,
     designBlock,
     skillBlock,
   ]

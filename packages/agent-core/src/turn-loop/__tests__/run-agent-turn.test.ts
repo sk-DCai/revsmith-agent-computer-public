@@ -7,6 +7,12 @@
 
 import { describe, expect, it } from "vitest";
 import type { ModelMessage, ToolSet, UIMessage } from "ai";
+import { attachToolResultSummarizer } from "@revsmith/agent-harness/convex-runtime";
+import {
+  DURABLE_MEMORY_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_POLICY,
+} from "../../prompts/memory-context-prompt.js";
 import { runAgentTurn } from "../run-agent-turn.js";
 import type {
   AgentStreamInput,
@@ -16,6 +22,8 @@ import type {
   Cancellation,
   DesignSystemProvider,
   EmployeeProvider,
+  EvidenceCaptureInput,
+  EvidenceCapturePort,
   HistoryProvider,
   Logger,
   MemoryReadPort,
@@ -211,6 +219,32 @@ function fakeMemoryWrite(): MemoryWritePort & {
   return { ...port, records };
 }
 
+function fakeEvidenceCapture(opts: {
+  readonly throws?: Error;
+  readonly fails?: boolean;
+} = {}): EvidenceCapturePort & {
+  readonly records: readonly EvidenceCaptureInput[];
+} {
+  const records: EvidenceCaptureInput[] = [];
+  const port: EvidenceCapturePort = {
+    upsert: async (input) => {
+      records.push(input);
+      if (opts.throws) throw opts.throws;
+      if (opts.fails) {
+        return {
+          ok: false,
+          error: {
+            kind: "evidence_failed",
+            message: "evidence sink unavailable",
+          },
+        };
+      }
+      return { ok: true, value: undefined };
+    },
+  };
+  return { ...port, records };
+}
+
 function fakeSkillContext(throws?: Error): SkillContextProvider {
   return {
     loadAvailableSkillsContext: async () => {
@@ -343,6 +377,9 @@ function buildPorts(
     billing: overrides.billing ?? fakeBilling(),
     artifactPromotion:
       overrides.artifactPromotion ?? fakeArtifactPromotion().port,
+    ...(overrides.evidenceCapture
+      ? { evidenceCapture: overrides.evidenceCapture }
+      : {}),
     logger: overrides.logger ?? fakeLogger(),
     ...(overrides.promptBuilder ? { promptBuilder: overrides.promptBuilder } : {}),
   };
@@ -415,6 +452,295 @@ describe("runAgentTurn", () => {
 
     // H1 + memory extractor: no "Remember:" marker, so no memory upsert.
     expect(memWrite.records).toHaveLength(0);
+  });
+
+  it("emits one user-message evidence doc before the agent runs", async () => {
+    const evidence = fakeEvidenceCapture();
+    const ports = buildPorts({ evidenceCapture: evidence });
+
+    const result = await runAgentTurn(
+      baseInput({ prompt: "yes", inputMessageId: "msg-short-1" }),
+      ports,
+      { now: () => 1_000 },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(evidence.records).toHaveLength(1);
+    expect(evidence.records[0]).toMatchObject({
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      kind: "message",
+      sourceKey: "message:msg-short-1",
+      text: "User said: yes",
+      createdAt: 1_000,
+      curationStatus: "uncurated",
+    });
+    expect(evidence.records[0]?.sourceRefs).toEqual([
+      { kind: "message", id: "msg-short-1" },
+    ]);
+  });
+
+  it("emits generic evidence when an executable tool succeeds", async () => {
+    const evidence = fakeEvidenceCapture();
+    const toolRegistry: ToolRegistry = {
+      buildTools: async () =>
+        ({
+          read_file: {
+            description: "read a file",
+            inputSchema: undefined,
+            execute: async (input: unknown) => ({
+              ok: true,
+              input,
+              resultRefId: "rr_1",
+            }),
+          },
+        }) as unknown as ToolSet,
+    };
+    const streamWriter: StreamWriter = {
+      runAgentStream: async (input) => {
+        const tool = input.tools.read_file as unknown as {
+          execute: (toolInput: unknown, options: unknown) => Promise<unknown>;
+        };
+        await tool.execute(
+          {
+            path: "reports/acme-q3.xlsx",
+            query: "forecast",
+            content: "private spreadsheet body should not be captured",
+          },
+          { toolCallId: "tc_read_1" },
+        );
+        return {
+          uiMessages: [],
+          steps: [{}],
+          finishReason: "stop",
+        };
+      },
+    };
+    const ports = buildPorts({
+      evidenceCapture: evidence,
+      toolRegistry,
+      streamWriter,
+    });
+
+    const result = await runAgentTurn(baseInput(), ports, {
+      now: () => 2_000,
+    });
+
+    expect(result.ok).toBe(true);
+    const toolEvidence = evidence.records.find(
+      (record) => record.kind === "tool_trace",
+    );
+    expect(toolEvidence).toBeDefined();
+    expect(toolEvidence).toMatchObject({
+      title: "Tool read_file succeeded",
+      sourceKey: "tool_call:run-1:tc_read_1",
+      createdAt: 2_000,
+      curationStatus: "uncurated",
+    });
+    expect(toolEvidence?.text).toContain("reports/acme-q3.xlsx");
+    expect(toolEvidence?.text).not.toContain("private spreadsheet body");
+    expect(toolEvidence?.paths).toEqual(["reports/acme-q3.xlsx"]);
+    expect(toolEvidence?.sourceRefs).toContainEqual({
+      kind: "tool_call",
+      id: "tc_read_1",
+    });
+    expect(toolEvidence?.sourceRefs).toContainEqual({
+      kind: "result_ref",
+      id: "rr_1",
+    });
+  });
+
+  it("uses tool summarizeResult when available and does not copy private output bodies", async () => {
+    const evidence = fakeEvidenceCapture();
+    const toolRegistry: ToolRegistry = {
+      buildTools: async () => {
+        const readFileTool = attachToolResultSummarizer(
+          {
+            description: "read a file",
+            inputSchema: undefined,
+            execute: async () => ({
+              path: "/workspace/reports/acme-q3.md",
+              content: "private body should not be captured",
+              diff: "private diff should not be captured",
+              resultRefId: "rr_private",
+            }),
+          },
+          (input, output) => {
+            const path =
+              typeof output === "object" &&
+              output !== null &&
+              "path" in output &&
+              typeof output.path === "string"
+                ? output.path
+                : "unknown";
+            const inputPath =
+              typeof input === "object" &&
+              input !== null &&
+              "path" in input &&
+              typeof input.path === "string"
+                ? input.path
+                : path;
+            return {
+              kind: "file_event",
+              title: `Summarized read ${path}`,
+              text: `Read ${path}; body omitted`,
+              paths: [inputPath, path],
+              externalIds: ["doc:acme-q3"],
+            };
+          },
+        );
+        return { read_file: readFileTool } as unknown as ToolSet;
+      },
+    };
+    const streamWriter: StreamWriter = {
+      runAgentStream: async (input) => {
+        const tool = input.tools.read_file as unknown as {
+          execute: (toolInput: unknown, options: unknown) => Promise<unknown>;
+        };
+        await tool.execute(
+          {
+            path: "/workspace/reports/acme-q3.md",
+            content: "private input body should not be captured",
+          },
+          { toolCallId: "tc_read_summary" },
+        );
+        return {
+          uiMessages: [],
+          steps: [{}],
+          finishReason: "stop",
+        };
+      },
+    };
+
+    const result = await runAgentTurn(
+      baseInput(),
+      buildPorts({
+        evidenceCapture: evidence,
+        toolRegistry,
+        streamWriter,
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    const toolEvidence = evidence.records.find(
+      (record) => record.kind === "file_event",
+    );
+    expect(toolEvidence).toBeDefined();
+    expect(toolEvidence).toMatchObject({
+      title: "Summarized read /workspace/reports/acme-q3.md",
+      text: "Read /workspace/reports/acme-q3.md; body omitted",
+      paths: ["/workspace/reports/acme-q3.md"],
+    });
+    expect(toolEvidence?.text).not.toContain("private body");
+    expect(toolEvidence?.text).not.toContain("private diff");
+    expect(toolEvidence?.text).not.toContain("private input body");
+    expect(toolEvidence?.externalIds).toEqual(["doc:acme-q3"]);
+    expect(toolEvidence?.sourceRefs).toContainEqual({
+      kind: "result_ref",
+      id: "rr_private",
+    });
+  });
+
+  it("preserves sync tool return values and assigns unique fallback tool ids", async () => {
+    const evidence = fakeEvidenceCapture();
+    const syncOutput = { ok: true, value: "done" };
+    const toolRegistry: ToolRegistry = {
+      buildTools: async () =>
+        ({
+          sync_lookup: {
+            description: "sync lookup",
+            inputSchema: undefined,
+            execute: () => syncOutput,
+          },
+        }) as unknown as ToolSet,
+    };
+    const streamWriter: StreamWriter = {
+      runAgentStream: async (input) => {
+        const tool = input.tools.sync_lookup as unknown as {
+          execute: (toolInput: unknown, options?: unknown) => unknown;
+        };
+        expect(tool.execute({ query: "Acme" })).toBe(syncOutput);
+        expect(tool.execute({ query: "Beta" })).toBe(syncOutput);
+        return {
+          uiMessages: [],
+          steps: [{}],
+          finishReason: "stop",
+        };
+      },
+    };
+
+    const result = await runAgentTurn(
+      baseInput({ agentRunId: "run-sync-tools" }),
+      buildPorts({
+        evidenceCapture: evidence,
+        toolRegistry,
+        streamWriter,
+      }),
+    );
+
+    expect(result.ok).toBe(true);
+    const sourceKeys = evidence.records
+      .filter((record) => record.kind === "tool_trace")
+      .map((record) => record.sourceKey);
+    expect(sourceKeys).toEqual([
+      "tool_call:run-1:sync_lookup:unknown:1",
+      "tool_call:run-1:sync_lookup:unknown:2",
+    ]);
+  });
+
+  it("skips failed tool-finish events by default", async () => {
+    const evidence = fakeEvidenceCapture();
+    const streamWriter: StreamWriter = {
+      runAgentStream: async (input) => {
+        await input.onToolCallFinish?.({
+          success: false,
+          toolCall: {
+            toolCallId: "tc_failed_1",
+            toolName: "read_file",
+            input: { path: "reports/acme-q3.xlsx" },
+          },
+          error: new Error("not found"),
+          durationMs: 7,
+        });
+        return {
+          uiMessages: [],
+          steps: [{}],
+          finishReason: "stop",
+        };
+      },
+    };
+    const ports = buildPorts({
+      evidenceCapture: evidence,
+      streamWriter,
+    });
+
+    const result = await runAgentTurn(baseInput(), ports);
+
+    expect(result.ok).toBe(true);
+    expect(evidence.records.filter((record) => record.kind === "tool_trace")).toHaveLength(0);
+    expect(evidence.records.filter((record) => record.kind === "message")).toHaveLength(1);
+  });
+
+  it("does not fail the turn when evidence capture returns err or throws", async () => {
+    const logger = fakeLogger();
+    const failingEvidence = fakeEvidenceCapture({ fails: true });
+    const errResult = await runAgentTurn(
+      baseInput({ agentRunId: "run-evidence-err" }),
+      buildPorts({ evidenceCapture: failingEvidence, logger }),
+    );
+    expect(errResult.ok).toBe(true);
+
+    const throwingEvidence = fakeEvidenceCapture({
+      throws: new Error("convex down"),
+    });
+    const throwResult = await runAgentTurn(
+      baseInput({ agentRunId: "run-evidence-throw" }),
+      buildPorts({ evidenceCapture: throwingEvidence, logger }),
+    );
+    expect(throwResult.ok).toBe(true);
+    expect(
+      logger.calls.some((call) => call.message.includes("evidenceCapture")),
+    ).toBe(true);
   });
 
   it("returns a cancelled result when cancellation fires before stream", async () => {
@@ -628,6 +954,54 @@ describe("runAgentTurn", () => {
     const result = await runAgentTurn(baseInput(), ports);
     expect(result.ok).toBe(true);
     expect(captured?.instructions).toBe("CUSTOM PROMPT FOR conv-1");
+  });
+
+  it("passes durable memory and recent evidence into the default prompt", async () => {
+    let captured: AgentStreamInput | undefined;
+    const ports = buildPorts({
+      memoryRead: {
+        recallDigest: async () => [
+          { text: "Acme prefers spreadsheet summaries", score: 0.9 },
+          {
+            kind: "evidence",
+            text: "Earlier today, user said the Q3 budget is in finance/acme/q3.xlsx.",
+            title: "Acme Q3 budget path",
+            score: 1.5,
+            evidenceKind: "message",
+            sourceRefs: [{ kind: "message", id: "msg_budget" }],
+            createdAt: 1_700_000_000_000,
+            conversationId: "conv-1",
+          },
+        ],
+        search: async () => [],
+      },
+      streamWriter: fakeStreamWriter({
+        capture: (input) => {
+          captured = input;
+        },
+      }),
+    });
+
+    const result = await runAgentTurn(baseInput(), ports);
+
+    expect(result.ok).toBe(true);
+    expect(captured?.instructions).toContain(DURABLE_MEMORY_PROMPT_HEADER);
+    expect(captured?.instructions).toContain(
+      "- Acme prefers spreadsheet summaries",
+    );
+    expect(captured?.instructions).toContain(RECENT_EVIDENCE_PROMPT_HEADER);
+    expect(captured?.instructions).toContain(RECENT_EVIDENCE_PROMPT_POLICY);
+    expect(captured?.instructions).toContain(
+      'Text: "Earlier today, user said the Q3 budget is in finance/acme/q3.xlsx."',
+    );
+    expect(captured?.instructions).toContain(
+      'Source: message "msg_budget"',
+    );
+    expect(
+      (captured?.instructions ?? "").indexOf(DURABLE_MEMORY_PROMPT_HEADER),
+    ).toBeLessThan(
+      (captured?.instructions ?? "").indexOf(RECENT_EVIDENCE_PROMPT_HEADER),
+    );
   });
 
   it("tool_registry_failed when ToolRegistry throws (M2)", async () => {

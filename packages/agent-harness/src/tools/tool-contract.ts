@@ -68,6 +68,50 @@ export const ToolResultPolicySchema = z.object({
 
 export type ToolResultPolicy = z.infer<typeof ToolResultPolicySchema>;
 
+export type ToolEvidenceSummaryKind =
+  | "message"
+  | "tool_trace"
+  | "file_event"
+  | "artifact"
+  | "command_run"
+  | "saas_object";
+
+export type ToolEvidenceEntityTypeHint =
+  | "customer"
+  | "person"
+  | "deal"
+  | "product"
+  | "campaign"
+  | "document"
+  | "channel"
+  | "app"
+  | "concept"
+  | "file";
+
+export interface ToolEvidenceEntityMention {
+  readonly text: string;
+  readonly typeHint?: ToolEvidenceEntityTypeHint;
+}
+
+export interface ToolResultEvidenceSummary {
+  readonly title: string;
+  readonly text: string;
+  readonly kind?: ToolEvidenceSummaryKind;
+  readonly paths?: readonly string[];
+  readonly apps?: readonly string[];
+  readonly externalIds?: readonly string[];
+  readonly entityMentions?: readonly ToolEvidenceEntityMention[];
+}
+
+export type ToolResultSummarizer<TInput = unknown, TOutput = unknown> = (
+  input: TInput,
+  output: TOutput,
+) => ToolResultEvidenceSummary | null | undefined;
+
+export const TOOL_RESULT_SUMMARIZER_PROPERTY = Symbol.for(
+  "revsmith.tool.summarizeResult",
+);
+
 // Model-facing snake_case name. Bounded 2..63 chars; must start with a lower
 // alpha; remaining chars are lower alphanumeric or underscore. Matches the
 // naming convention in docs/contracts/naming-and-style-contract.md ("Tool names
@@ -103,6 +147,7 @@ export interface ToolDescriptor<TInput = unknown, TOutput = unknown> {
   readonly metadata: ToolDescriptorMetadata;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TOutput>;
+  readonly summarizeResult?: ToolResultSummarizer<TInput, TOutput>;
 }
 
 export interface BuildToolDescriptorArgs<TInput, TOutput> {
@@ -116,6 +161,11 @@ export interface BuildToolDescriptorArgs<TInput, TOutput> {
   readonly resultPolicy: ToolResultPolicy;
   readonly inputSchema: z.ZodType<TInput>;
   readonly outputSchema: z.ZodType<TOutput>;
+  readonly summarizeResult?: ToolResultSummarizer<TInput, TOutput>;
+}
+
+export interface ToolWithResultSummarizer<TInput = unknown, TOutput = unknown> {
+  readonly [key: symbol]: ToolResultSummarizer<TInput, TOutput> | undefined;
 }
 
 function normalizePath(
@@ -155,5 +205,42 @@ export function buildToolDescriptor<TInput, TOutput>(
     metadata: parsed.data,
     inputSchema: args.inputSchema,
     outputSchema: args.outputSchema,
+    ...(args.summarizeResult !== undefined
+      ? { summarizeResult: args.summarizeResult }
+      : {}),
   });
+}
+
+export function attachToolResultSummarizer<
+  TTool extends object,
+  TInput = unknown,
+  TOutput = unknown,
+>(
+  tool: TTool,
+  summarizer: ToolResultSummarizer<TInput, TOutput> | undefined,
+): TTool {
+  if (summarizer === undefined) return tool;
+  Object.defineProperty(tool, TOOL_RESULT_SUMMARIZER_PROPERTY, {
+    value: summarizer,
+    enumerable: false,
+    configurable: false,
+  });
+  return tool;
+}
+
+export function getToolResultSummarizer(
+  tool: unknown,
+): ToolResultSummarizer | undefined {
+  if (
+    (typeof tool !== "object" && typeof tool !== "function") ||
+    tool === null
+  ) {
+    return undefined;
+  }
+  const maybe = (tool as Record<symbol, unknown>)[
+    TOOL_RESULT_SUMMARIZER_PROPERTY
+  ];
+  return typeof maybe === "function"
+    ? (maybe as ToolResultSummarizer)
+    : undefined;
 }

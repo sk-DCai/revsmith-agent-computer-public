@@ -29,7 +29,11 @@ export {
   type EmployeeRuntimeSnapshot,
   type HistoryProvider,
   type Logger,
+  type DurableMemorySnippet,
+  type EvidenceMemorySnippet,
   type MemoryReadPort,
+  type MemoryRecallSnippet,
+  type MemorySourceRef,
   type MemoryWritePort,
   type OnStepFinishCallback,
   type PrepareStepCallback,
@@ -48,3 +52,22 @@ export {
   type StreamWriter,
   type ToolRegistry,
 } from "./turn-loop/types.js";
+
+export {
+  DURABLE_MEMORY_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_POLICY,
+  renderMemoryContextPrompt,
+  renderRecentEvidenceBlock,
+  type RenderMemoryContextPromptInput,
+  type RenderMemoryContextPromptOptions,
+} from "./prompts/memory-context-prompt.js";
+
+export {
+  evidenceCaptureFailure,
+  evidenceCaptureSuccess,
+  evidenceInputToMutationArgs,
+  type EvidenceCaptureError,
+  type EvidenceCaptureInput,
+  type EvidenceCapturePort,
+} from "./memory/evidence-capture.js";

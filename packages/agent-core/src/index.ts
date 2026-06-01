@@ -87,10 +87,14 @@ export {
 export {
   RecallResultSchema,
   RecalledCandidateSchema,
+  RecalledEvidenceEntityMentionSchema,
+  RecalledEvidenceSchema,
+  RecalledEvidenceSourceRefSchema,
   type RecallPort,
   type RecallRequest,
   type RecallResult,
   type RecalledCandidate,
+  type RecalledEvidence,
 } from "./memory/retrieval/recall-port.js";
 
 export {
@@ -99,6 +103,29 @@ export {
   type RunRecallInput,
   type RunRecallResult,
 } from "./memory/retrieval/run-recall.js";
+
+export {
+  DEFAULT_EVIDENCE_TTL_MS,
+  compactEvidenceInput,
+  evidenceCaptureFailure,
+  evidenceCaptureSuccess,
+  evidenceInputToMutationArgs,
+  projectToolFinishEvidence,
+  projectUserMessageEvidence,
+  type EvidenceCaptureError,
+  type EvidenceCaptureInput,
+  type EvidenceCapturePort,
+  type EvidenceCurationStatus,
+  type EvidenceEntityMentionInput,
+  type EvidenceEntityTypeHint,
+  type EvidenceKind,
+  type EvidenceSourceRefInput,
+  type EvidenceSourceRefKind,
+  type EvidenceToolCall,
+  type EvidenceToolCallFinishEvent,
+  type ProjectToolEvidenceInput,
+  type ProjectUserMessageEvidenceInput,
+} from "./memory/evidence-capture.js";
 
 export { err, ok, type Result } from "./shared/result.js";
 
@@ -215,6 +242,16 @@ export {
   type BuildSystemPromptInput,
   type BuildSystemPromptOptions,
 } from "./prompts/build-system-prompt.js";
+
+export {
+  DURABLE_MEMORY_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_HEADER,
+  RECENT_EVIDENCE_PROMPT_POLICY,
+  renderMemoryContextPrompt,
+  renderRecentEvidenceBlock,
+  type RenderMemoryContextPromptInput,
+  type RenderMemoryContextPromptOptions,
+} from "./prompts/memory-context-prompt.js";
 
 export {
   attachmentSupportedNatively,
@@ -772,12 +809,20 @@ export {
   type DesignSystemProvider,
   type EmployeeProvider,
   type EmployeeRuntimeSnapshot,
+  type EvidenceCaptureInput as TurnLoopEvidenceCaptureInput,
+  type EvidenceCapturePort as TurnLoopEvidenceCapturePort,
+  type EvidenceToolCallFinishEvent as TurnLoopEvidenceToolCallFinishEvent,
   type HistoryProvider,
   type InboundAttachment,
   type Logger,
+  type DurableMemorySnippet,
+  type EvidenceMemorySnippet,
   type MemoryReadPort,
+  type MemoryRecallSnippet,
+  type MemorySourceRef,
   type MemoryWritePort,
   type OnStepFinishCallback,
+  type OnToolCallFinishCallback,
   type PrepareStepCallback,
   type ProjectionWriter,
   type PromptBuilder,
