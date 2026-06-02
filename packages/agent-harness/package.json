@@ -11,7 +11,8 @@
     "./convex-runtime": "./src/convex-runtime.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "check:sql-drift": "node ./scripts/check-sql-drift.mjs",
+    "typecheck": "node ./scripts/check-sql-drift.mjs && tsc --noEmit",
     "test": "vitest run",
     "test:workflow": "vitest run --config vitest.workflow.config.ts"
   },
