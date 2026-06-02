@@ -27,6 +27,10 @@ describe("createCompositeBackend", () => {
         calls.push(`${label}:ls:${path}`);
         return ok({ entries: [] });
       },
+      async stat(path: string) {
+        calls.push(`${label}:stat:${path}`);
+        return ok({ path: "/x", kind: "file" as const });
+      },
       async read(path: string) {
         calls.push(`${label}:read:${path}`);
         return ok({ path: "/x", refId: "r", byteSize: 0 });
@@ -74,6 +78,10 @@ describe("createCompositeBackend", () => {
       async ls() {
         calls += 1;
         return ok({ entries: [] });
+      },
+      async stat() {
+        calls += 1;
+        return ok({ path: "/workspace/file.txt", kind: "file" as const });
       },
       async read() {
         calls += 1;

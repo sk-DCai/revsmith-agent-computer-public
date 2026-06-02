@@ -401,6 +401,8 @@ export {
   type SandboxBackend,
   type SandboxExecuteInput,
   type SandboxExecuteResult,
+  type StatResult,
+  StatResultSchema,
   VFS_ROOTS,
   type VfsBackend,
   type VfsPath,
