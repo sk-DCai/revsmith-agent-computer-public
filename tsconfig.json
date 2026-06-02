@@ -2,7 +2,6 @@
   "//": "Solution-style workspace graph for editors and future build-mode wiring. Root typecheck intentionally stays on `turbo run typecheck`; apps/web is still Next/Convex-managed and not forced into `tsc -b`.",
   "files": [],
   "references": [
-    { "path": "./apps/agent-worker" },
     { "path": "./apps/bridge" },
     { "path": "./apps/desktop" },
     { "path": "./apps/trigger" },
