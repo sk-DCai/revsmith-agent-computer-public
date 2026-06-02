@@ -24,7 +24,7 @@ export interface LocalStateMigration {
   readonly sql: string;
 }
 
-const INITIAL_SCHEMA_SQL = `
+export const INITIAL_SCHEMA_SQL = `
 CREATE TABLE agent_run_events (
   agent_run_id     TEXT    NOT NULL,
   seq              INTEGER NOT NULL,
@@ -121,7 +121,7 @@ CREATE INDEX idx_shell_logs_created_at ON shell_logs(created_at);
 // Subset of the Convex `messages` shape (contract §6). Insert-only / UPSERT —
 // messages are immutable, so NO `rev` and NO tombstone columns (P3 adds those
 // for mutable entities). `commit_seq` is nullable; P2 populates it.
-const MESSAGES_SCHEMA_SQL = `
+export const MESSAGES_SCHEMA_SQL = `
 CREATE TABLE messages (
   message_id          TEXT PRIMARY KEY,
   conversation_id     TEXT    NOT NULL,
@@ -163,7 +163,7 @@ CREATE INDEX idx_messages_run ON messages(agent_run_id, commit_seq);
 //
 // Kept byte-identical to `0003_message_cursor.sql` (same convention the v1/v2
 // consts follow — the package ships TS source, not bundled .sql).
-const MESSAGE_CURSOR_SCHEMA_SQL = `
+export const MESSAGE_CURSOR_SCHEMA_SQL = `
 CREATE TABLE sync_cursors (
   scope_key   TEXT PRIMARY KEY,
   last_rev    INTEGER,
@@ -183,6 +183,33 @@ export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
   { version: 3, name: "message_cursor", sql: MESSAGE_CURSOR_SCHEMA_SQL },
+];
+
+/**
+ * T4 (SQL/const drift guard): the canonical pairing between each reviewable
+ * `.sql` file and the inline TS const the runtime actually applies. Both sides
+ * are hand-maintained (the `.sql` carries its DP-05 review notes, the const
+ * carries its runtime TS docs), so they are NOT byte-identical as files — but
+ * their DDL MUST match once SQL comments and blank-line runs are normalized.
+ *
+ * `scripts/check-sql-drift.mjs` (a hard gate in this package's `typecheck`
+ * script, so it runs in the normal CI path — not only the test runner) and the
+ * defense-in-depth `__tests__/sql-drift.test.ts` both compare these pairs via
+ * the shared `migrations/sql-drift-check.mjs` normaliser. If you edit one side,
+ * edit the other or the build fails.
+ */
+export const SCHEMA_DDL_SOURCES: readonly {
+  readonly version: number;
+  readonly sqlFile: string;
+  readonly inlineConst: string;
+}[] = [
+  { version: 1, sqlFile: "0001_init.sql", inlineConst: INITIAL_SCHEMA_SQL },
+  { version: 2, sqlFile: "0002_messages.sql", inlineConst: MESSAGES_SCHEMA_SQL },
+  {
+    version: 3,
+    sqlFile: "0003_message_cursor.sql",
+    inlineConst: MESSAGE_CURSOR_SCHEMA_SQL,
+  },
 ];
 
 const SchemaMigrationRowSchema = z.object({
