@@ -93,6 +93,13 @@ export {
 } from "./prompts/memory-context-prompt.js";
 
 export {
+  MemoryItemSchema,
+  MemorySearchParamsSchema,
+  type MemoryItem,
+  type MemorySearchParams,
+} from "./memory/memory-store-port.js";
+
+export {
   evidenceCaptureFailure,
   evidenceCaptureSuccess,
   evidenceInputToMutationArgs,
