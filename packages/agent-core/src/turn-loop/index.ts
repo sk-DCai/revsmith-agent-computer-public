@@ -64,3 +64,32 @@ export {
 export {
   runtimeIdentityFromExperimentalContext,
 } from "./runtime-identity.js";
+
+// W1 — shared default prompt builder (rich fragment assembly).
+export {
+  createDefaultPromptBuilder,
+  type CreateDefaultPromptBuilderOptions,
+} from "./default-prompt-builder.js";
+
+// W2 — tier-based model resolution.
+export {
+  resolveTurnModelId,
+  requiredMediaKindsFromAttachments,
+  type ResolveTurnModelInput,
+} from "./resolve-turn-model.js";
+
+// W6 — context-window compaction hooks.
+export {
+  createDefaultCompactionHooks,
+  type CreateDefaultCompactionHooksOptions,
+} from "./context-compaction.js";
+
+// W7 — subagent runner + spawn tool.
+export {
+  createSubagentRunner,
+  createSpawnSubagentTool,
+  SPAWN_SUBAGENT_TOOL_NAME,
+  type CreateSubagentRunnerOptions,
+  type CreateSpawnSubagentToolOptions,
+  type SpawnSubagentToolInput,
+} from "./subagent-runner.js";

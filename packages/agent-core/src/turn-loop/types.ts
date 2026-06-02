@@ -19,6 +19,7 @@
 // runtime wrapper so callers cannot smuggle in extra fields.
 
 import type { ModelMessage, ToolSet, UIMessage } from "ai";
+import type { AssembleContextHooks } from "@revsmith/agent-harness/convex-runtime";
 import { z } from "zod";
 import type { Result } from "../shared/result.js";
 import type { ConvexProjectionWriter } from "../projection/projection-writer-port.js";
@@ -510,11 +511,24 @@ export interface RunAgentTurnPorts {
   readonly evidenceCapture?: EvidenceCapturePort;
   readonly logger: Logger;
   /**
-   * Optional. When omitted, the loop uses the built-in compact prompt
-   * (employee + conversation + memory bullets + optional design / skill
-   * sections). Wrappers supplying a rich prompt assembly inject one here.
+   * Optional. When omitted, the loop uses the shared default prompt builder
+   * (`createDefaultPromptBuilder`: rich fragment assembly + durable/evidence
+   * memory blocks). The three production runtimes inject this builder
+   * explicitly; wrappers wanting bespoke assembly inject their own here.
    */
   readonly promptBuilder?: PromptBuilder;
+  /**
+   * W6 — optional context-window compaction hooks. When supplied, the loop runs
+   * `assembleContext` over the per-step messages so the token-threshold trigger
+   * fires (keep-last-N pruning; optional VFS offload/summarize when the runtime
+   * supplies those hooks). When omitted, the loop applies only its bare
+   * per-step `prepareStepMessages` pruning with no token-budget trigger.
+   *
+   * `createDefaultCompactionHooks()` builds the VFS-free default every runtime
+   * can inject; a runtime with a per-run VFS may inject richer hooks that also
+   * summarize+offload older history.
+   */
+  readonly assembleContextHooks?: AssembleContextHooks;
 }
 
 // ---------------------------------------------------------------------------

@@ -243,7 +243,6 @@ export {
 } from "./subagents/context-isolation.js";
 export {
   type SubagentRunner,
-  createNotImplementedRunner,
   spawnSubagent,
 } from "./subagents/spawn.js";
 export {

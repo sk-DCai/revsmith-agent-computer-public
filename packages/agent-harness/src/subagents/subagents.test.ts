@@ -2,7 +2,7 @@ import { err, ok } from "neverthrow";
 import { describe, expect, it, vi } from "vitest";
 import { AgentRunIdSchema } from "../runtime/run-config.js";
 import { buildIsolatedContext } from "./context-isolation.js";
-import { createNotImplementedRunner, spawnSubagent } from "./spawn.js";
+import { spawnSubagent } from "./spawn.js";
 import {
   SubagentResultSchema,
   SubagentRunIdSchema,
@@ -88,20 +88,6 @@ describe("SubagentResultSchema", () => {
     expect(parsed.success).toBe(true);
     if (parsed.success) {
       expect(parsed.data.resultRefIds).toEqual([]);
-    }
-  });
-});
-
-describe("createNotImplementedRunner", () => {
-  it("returns tool_error with code not_implemented", async () => {
-    const runner = createNotImplementedRunner();
-    const parsed = SubagentSpawnInputSchema.parse(validInput);
-    const result = await runner(parsed);
-    expect(result.isErr()).toBe(true);
-    if (result.isErr() && result.error.kind === "tool_error") {
-      expect(result.error.code).toBe("not_implemented");
-    } else {
-      expect.fail("expected tool_error");
     }
   });
 });

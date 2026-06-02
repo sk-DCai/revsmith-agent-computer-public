@@ -31,6 +31,7 @@
 
 import type { ModelMessage, ToolSet, UserContent, UIMessage } from "ai";
 import {
+  assembleContext,
   getToolResultSummarizer,
   type ToolResultEvidenceSummary,
 } from "@revsmith/agent-harness/convex-runtime";
@@ -43,9 +44,14 @@ import {
   projectToolFinishEvidence,
   projectUserMessageEvidence,
 } from "../memory/evidence-capture.js";
-import { renderMemoryContextPrompt } from "../prompts/memory-context-prompt.js";
 import { err, ok, type Result } from "../shared/result.js";
 import { assembleUserContent } from "./attachment-parts.js";
+import { createDefaultPromptBuilder } from "./default-prompt-builder.js";
+import { resolveTurnModelId } from "./resolve-turn-model.js";
+import {
+  createSpawnSubagentTool,
+  createSubagentRunner,
+} from "./subagent-runner.js";
 import { buildIdempotencyKey } from "../projection/projection-writer-port.js";
 import type { ArtifactDraft } from "../artifact-promotion/artifact-draft.js";
 import type { MemoryItemDraft } from "../memory/memory-store-port.js";
@@ -83,6 +89,12 @@ export interface RunAgentTurnOptions {
    * wrapper can use this to update its own task projection or audit.
    */
   readonly onToolStepFinish?: (toolNames: readonly string[]) => Promise<void>;
+  /**
+   * W7 — when true, the loop registers the `spawn_subagent` tool and binds a
+   * real nested-`runAgentTurn` runner. Off by default (and never propagated to
+   * a child turn) so subagents cannot recursively spawn. Each runtime opts in.
+   */
+  readonly enableSubagents?: boolean;
 }
 
 /**
@@ -164,9 +176,11 @@ export async function runAgentTurn(
     });
   }
 
-  // 3. Resolve model id. Caller wins; fall back to employee config.
-  let modelId = input.modelId;
-  if (!modelId) {
+  // 3. Resolve the candidate model id. Caller wins; fall back to employee
+  // config. The final tier/media routing happens AFTER attachments are loaded
+  // (W2) so `selectModel` can verify the model satisfies the turn's media.
+  let hintedModelId = input.modelId;
+  if (!hintedModelId) {
     let employee;
     try {
       employee = await ports.employee.loadEmployeeRuntimeConfig({
@@ -180,16 +194,16 @@ export async function runAgentTurn(
         cause,
       });
     }
-    modelId = employee.defaultModelId;
+    hintedModelId = employee.defaultModelId;
   }
-  if (!modelId) {
+  if (!hintedModelId) {
     return err({
       kind: "validation",
       message: "No modelId supplied and employee has no defaultModelId",
     });
   }
 
-  // 4. Load attachments & assemble user content.
+  // 4. Load attachments.
   let attachments;
   try {
     attachments = input.hasAttachments
@@ -205,6 +219,17 @@ export async function runAgentTurn(
       cause,
     });
   }
+
+  // W2: tier-based model routing. `selectModel` applies the Opus/Sonnet/Haiku
+  // task-kind defaults and the media-capability fallback. Caller-wins precedence
+  // is preserved (the candidate id becomes `selectModel`'s `hintedModelId`); the
+  // hint is only dropped when it cannot ingest an attachment's media kind.
+  const modelId = resolveTurnModelId({
+    hintedModelId,
+    attachments,
+  });
+
+  // Assemble user content (the resolved model id decides native vs text parts).
   const userContent = await assembleUserContent({
     text: input.prompt,
     attachments,
@@ -292,6 +317,31 @@ export async function runAgentTurn(
       cause,
     });
   }
+
+  // W7: register the spawn_subagent tool + bind a real nested-loop runner when
+  // the runtime opted in. The runner is built from THIS turn's ports (it derives
+  // a tool-scoped child registry) and the spawn tool is merged into the ToolSet.
+  // `enableSubagents` is intentionally NOT forwarded to the child run, so a
+  // subagent never receives the spawn tool (no recursive fork-bombs).
+  if (options.enableSubagents === true) {
+    const subagentRunner = createSubagentRunner({
+      parentPorts: ports,
+      base: {
+        orgId: input.orgId,
+        employeeId: input.employeeId,
+        conversationId: input.conversationId,
+        ...(input.userId !== undefined ? { userId: input.userId } : {}),
+        ...(modelId !== undefined ? { modelId } : {}),
+      },
+      now,
+    });
+    const spawnTool = createSpawnSubagentTool({
+      runner: subagentRunner,
+      parentAgentRunId: runId,
+    });
+    tools = { ...tools, ...spawnTool } as typeof tools;
+  }
+
   const availableToolNames = Object.keys(tools);
   const capturedToolFinishKeys = new Set<string>();
   const onToolCallFinish =
@@ -372,8 +422,18 @@ export async function runAgentTurn(
           priorToolNames: steps.flatMap((step) => stepToolNames(step)),
           loadedToolNames: loadedToolNamesFromSteps(steps),
         });
-        const compactedMessages = prepareStepMessages<ModelMessage>(
+        // W6: context-window compaction. When the runtime supplies hooks, run
+        // `assembleContext` first so the 80k-token trigger fires (keep-last-N
+        // pruning + optional VFS offload/summary). Then layer the loop's
+        // per-step `prepareStepMessages` pruning for the active-tool budget.
+        const assembled = await assembleStepContext({
+          hooks: ports.assembleContextHooks,
+          agentRunId: runId,
           messages,
+          logger,
+        });
+        const compactedMessages = prepareStepMessages<ModelMessage>(
+          assembled,
         );
         const compactedChanged = compactedMessages !== messages;
         return {
@@ -607,6 +667,46 @@ export async function runAgentTurn(
 // ---------------------------------------------------------------------------
 // Helpers (private)
 // ---------------------------------------------------------------------------
+
+/**
+ * W6 — best-effort context-window compaction for one `prepareStep`. When the
+ * runtime supplied `assembleContextHooks`, runs `assembleContext` over the
+ * step messages so the token-threshold trigger (and any VFS offload/summarize
+ * hooks) fire. Returns the (possibly reduced) message list. Failures are logged
+ * and fall through to the original messages — compaction must never break a
+ * turn.
+ */
+async function assembleStepContext(args: {
+  readonly hooks: RunAgentTurnPorts["assembleContextHooks"];
+  readonly agentRunId: string;
+  readonly messages: readonly ModelMessage[];
+  readonly logger: Logger;
+}): Promise<readonly ModelMessage[]> {
+  if (args.hooks === undefined) return args.messages;
+  // `assembleContext` caps the message list at 10k entries; skip past the cap
+  // rather than reject the turn.
+  if (args.messages.length > 10_000) return args.messages;
+  try {
+    const result = await assembleContext(
+      { agentRunId: args.agentRunId, messages: [...args.messages] },
+      args.hooks,
+    );
+    if (result.isErr()) {
+      args.logger.warn("assembleContext returned err (continuing uncompacted)", {
+        runId: args.agentRunId,
+        error: result.error.kind,
+      });
+      return args.messages;
+    }
+    return result.value.messages as readonly ModelMessage[];
+  } catch (cause) {
+    args.logger.warn("assembleContext threw (continuing uncompacted)", {
+      runId: args.agentRunId,
+      error: errorMessage(cause),
+    });
+    return args.messages;
+  }
+}
 
 async function checkCancellation(
   ports: RunAgentTurnPorts,
@@ -852,14 +952,19 @@ function toolCallIdFromOptions(options: unknown): string | null {
   return null;
 }
 
+// W1: the shared default builder. Used when a runtime does not inject its own
+// `promptBuilder`. The three production runtimes (desktop, cloud worker, Convex
+// W4) all inject this same builder explicitly; this fallback keeps the loop
+// robust for tests and any future caller without resurrecting the old flat
+// `buildDefaultInstructions` string.
+const DEFAULT_PROMPT_BUILDER: PromptBuilder = createDefaultPromptBuilder();
+
 async function resolvePrompt(
   builder: PromptBuilder | undefined,
   input: PromptBuilderInput,
 ): Promise<string> {
-  if (builder !== undefined) {
-    return Promise.resolve(builder.build(input));
-  }
-  return buildDefaultInstructions(input);
+  const active = builder ?? DEFAULT_PROMPT_BUILDER;
+  return Promise.resolve(active.build(input));
 }
 
 function stepToolNames(step: unknown): string[] {
@@ -988,31 +1093,4 @@ function extractMemoryCandidatesFromPrompt(prompt: string): string[] {
     if (typeof text === "string" && text.length > 0) out.push(text);
   }
   return out;
-}
-
-function buildDefaultInstructions(input: PromptBuilderInput): string {
-  const memoryContextBlock = renderMemoryContextPrompt({
-    snippets: input.digestSnippets,
-    options: {
-      durableLimit: DEFAULT_DIGEST_LIMIT,
-      evidenceLimit: DEFAULT_DIGEST_LIMIT,
-    },
-  });
-  const designBlock = input.designSystem
-    ? `\nDesign system:\n${input.designSystem}\n`
-    : "";
-  const skillBlock = input.skillContextSection
-    ? `\n${input.skillContextSection}\n`
-    : "";
-  return [
-    "You are an AI employee assisting an operator inside RevSmith.",
-    `Employee: ${input.employeeId}.`,
-    `Conversation: ${input.conversationId}.`,
-    "",
-    memoryContextBlock,
-    designBlock,
-    skillBlock,
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
 }

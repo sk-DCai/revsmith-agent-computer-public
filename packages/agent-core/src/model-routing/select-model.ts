@@ -31,7 +31,7 @@ interface DefaultModelEntry {
 const DEFAULTS_BY_TASK_KIND: Record<ModelTaskKind, DefaultModelEntry> = {
   consolidation: {
     providerId: "anthropic",
-    modelId: "anthropic/claude-opus-4-7",
+    modelId: "anthropic/claude-opus-4-8",
   },
   chat: {
     providerId: "anthropic",

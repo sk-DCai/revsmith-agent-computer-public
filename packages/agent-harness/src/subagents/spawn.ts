@@ -1,10 +1,10 @@
-// Subagent spawn contract (Phase 04 surface).
+// Subagent spawn contract.
 //
-// Per DP-04-g (LOCKED), Phase 04 ships only the interface, input/result
-// schemas, and an inert default runner that returns a typed `tool_error`
-// with code `not_implemented` so consumers can typecheck and wire their
-// runtime today. The real driver (which calls another DurableAgent loop)
-// lands in a later phase.
+// Defines the `SubagentRunner` interface and the public `spawnSubagent`
+// boundary. The real runner — a nested `runAgentTurn` loop — is bound by the
+// turn loop (`@revsmith/agent-core` `createSubagentRunner`, W7). The previous
+// inert `createNotImplementedRunner` (which always returned a `not_implemented`
+// tool_error) was deleted once that real runner landed.
 //
 // `spawnSubagent` is the public boundary; it validates `unknown` input,
 // delegates to the injected runner, and re-validates the runner's success
@@ -29,21 +29,6 @@ function normalizePath(
   path: ReadonlyArray<PropertyKey>,
 ): ReadonlyArray<string | number> {
   return path.map((p) => (typeof p === "number" ? p : String(p)));
-}
-
-/**
- * Inert default runner. Returns a typed `tool_error` with code
- * `not_implemented` so callers can wire the spawn surface today and replace
- * the runner in a later phase without changing the public boundary.
- */
-export function createNotImplementedRunner(): SubagentRunner {
-  return async () =>
-    err({
-      kind: "tool_error",
-      toolName: "spawn_subagent",
-      code: "not_implemented",
-      message: "subagent runner not bound",
-    });
 }
 
 /**
