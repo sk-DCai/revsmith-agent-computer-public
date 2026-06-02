@@ -18,6 +18,7 @@ import {
   type GrepResult,
   type LsResult,
   type ReadResult,
+  type StatResult,
   EditInputSchema,
   GlobInputSchema,
   GrepInputSchema,
@@ -88,6 +89,15 @@ export function createCompositeBackend(
         return err(unroutedError(parsedPath.value));
       }
       return picked.backend.ls(parsedPath.value);
+    },
+    async stat(path: string): Promise<Result<StatResult, HarnessError>> {
+      const parsedPath = parsePath(path);
+      if (parsedPath.isErr()) return err(parsedPath.error);
+      const picked = pickRoute(routes, parsedPath.value);
+      if (picked === undefined) {
+        return err(unroutedError(parsedPath.value));
+      }
+      return picked.backend.stat(parsedPath.value);
     },
     async read(path: string): Promise<Result<ReadResult, HarnessError>> {
       const parsedPath = parsePath(path);
@@ -182,6 +192,9 @@ export function createNoopVfsBackend(): VfsBackend {
   return {
     async ls(): Promise<Result<LsResult, HarnessError>> {
       return err(notImplemented("ls"));
+    },
+    async stat(): Promise<Result<StatResult, HarnessError>> {
+      return err(notImplemented("stat"));
     },
     async read(): Promise<Result<ReadResult, HarnessError>> {
       return err(notImplemented("read"));

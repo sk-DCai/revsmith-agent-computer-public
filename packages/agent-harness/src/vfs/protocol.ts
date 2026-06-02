@@ -62,6 +62,37 @@ export const LsResultSchema = z.object({
 
 export type LsResult = z.infer<typeof LsResultSchema>;
 
+// --- stat ---------------------------------------------------------------------
+
+// `stat` returns true metadata for a single path. Unlike `ls`, it MUST compute
+// the real modification time and a content sha256 when the backend can. The
+// fields are optional because not every backend can produce every value:
+//   - `mtimeMs` is absent for directories on some backends, and for content
+//     stores (artifacts / result-refs) that do not persist a modification time.
+//   - `sha256` is absent for directories (no single content body) and for any
+//     backend that genuinely cannot read the body to hash it. When a backend
+//     CAN read the body, it MUST return the hex sha256 of that body — callers
+//     rely on this to detect changes since the last read. Backends MUST NOT
+//     fabricate either value.
+const StatKindSchema = z.enum(["file", "directory", "result_ref", "other"]);
+
+export const StatResultSchema = z.object({
+  path: VfsPathSchema,
+  kind: StatKindSchema,
+  byteSize: z.number().int().nonnegative().optional(),
+  mediaType: z.string().max(128).optional(),
+  // Real modification time in epoch milliseconds. Omitted when unavailable.
+  mtimeMs: z.number().nonnegative().optional(),
+  // Hex-encoded sha256 over the file CONTENT. Omitted for directories and for
+  // backends that cannot read the body. Never a placeholder.
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/, "sha256 must be 64 lowercase hex chars")
+    .optional(),
+});
+
+export type StatResult = z.infer<typeof StatResultSchema>;
+
 // --- read ---------------------------------------------------------------------
 
 export const ReadResultSchema = z.object({
@@ -154,6 +185,9 @@ export type GrepResult = z.infer<typeof GrepResultSchema>;
 
 export interface VfsBackend {
   ls(path: string): Promise<Result<LsResult, HarnessError>>;
+  // Return true metadata (kind/size/mediaType + real mtime/sha256 when the
+  // backend can compute them) for a single path. See StatResultSchema.
+  stat(path: string): Promise<Result<StatResult, HarnessError>>;
   read(path: string): Promise<Result<ReadResult, HarnessError>>;
   write(input: WriteInput): Promise<Result<void, HarnessError>>;
   edit(input: EditInput): Promise<Result<void, HarnessError>>;

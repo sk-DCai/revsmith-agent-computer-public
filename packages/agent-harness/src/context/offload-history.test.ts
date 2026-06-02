@@ -46,6 +46,7 @@ function makeMockVfs(writeImpl?: WriteImpl): VfsBackend {
     write: vi.fn().mockImplementation(writeImpl ?? defaultImpl),
     read: vi.fn(),
     ls: vi.fn(),
+    stat: vi.fn(),
     edit: vi.fn(),
     glob: vi.fn(),
     grep: vi.fn(),
