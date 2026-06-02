@@ -1,14 +1,17 @@
 // Phase 08 Chunk 3: ModelSelectionRequest — the validated input to the pure
 // `selectModel` selector.
 //
-// Renamed away from "ModelRoutingRequest" to avoid colliding with the
-// pre-existing Phase 07 `ModelRoutingRequest<T>` generic exported from
-// `packages/agent-core/src/memory/consolidate/model-routing-port.ts`, which is
-// the schema-typed request passed to a `ModelRoutingPort.generateObject` call.
-// The selector here works at a higher level (task kind + required media) and
-// produces a `ChosenModel`; the Phase 07 type wraps a Zod schema + prompt for
-// a specific consolidation call. Keeping the names distinct prevents
-// accidental cross-wiring and lets both interfaces coexist in `index.ts`.
+// Named `ModelSelectionRequest` (not `ModelRoutingRequest`) because the
+// selector here works at a higher level (task kind + required media) and
+// produces a `ChosenModel`. (The Phase 07 `ModelRoutingPort` consolidation
+// adapter that once owned the `ModelRoutingRequest<T>` generic was removed
+// with the memory-consolidation engine.)
+//
+// The `"consolidation"` task kind below is retained for completeness even
+// though the consolidation engine has been deleted; the live evidence-curation
+// path supersedes it. Removing the literal would touch the wired `selectModel`
+// request schema + its exhaustive defaults table, so it is left as a harmless
+// orphaned value for a future model-routing cleanup.
 
 import { z } from "zod";
 

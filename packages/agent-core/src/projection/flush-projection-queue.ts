@@ -31,7 +31,6 @@ import { PromotedTaskDraftSchema } from "../task-promotion/promoted-task-draft.j
 import { mapApprovalOrInterruptEvent } from "./event-mappers/approval-or-interrupt-mapper.js";
 import { mapArtifactMetadataEvent } from "./event-mappers/artifact-metadata-mapper.js";
 import { mapAuditEvent } from "./event-mappers/audit-event-mapper.js";
-import { mapDeliveryOutboxEvent } from "./event-mappers/delivery-outbox-mapper.js";
 import { mapMessageTimelineEvent } from "./event-mappers/message-timeline-mapper.js";
 import { mapResultRefMetadataEvent } from "./event-mappers/result-ref-metadata-mapper.js";
 import { mapTaskOrProjectEvent } from "./event-mappers/task-or-project-mapper.js";
@@ -207,16 +206,16 @@ async function writeForItem(
       }
       return writer.writeAuditEvent(input, idempotencyKey);
     }
-    case "delivery_outbox": {
-      const input = mapDeliveryOutboxEvent(event, context);
-      if (input === null) {
-        return err({
-          kind: "validation",
-          message: `event ${event.type} cannot produce delivery_outbox projection`,
-        });
-      }
-      return writer.writeDeliveryOutbox(input, idempotencyKey);
-    }
+    case "delivery_outbox":
+      // delivery_outbox is a DIRECT-payload family (channel routing enqueues a
+      // fully-formed `DeliveryOutboxInput`, not an agent-run event to map). It
+      // is handled by `writeDirectPayloadForItem`; the event-mapper path never
+      // applies. (The old always-null `mapDeliveryOutboxEvent` was deleted in
+      // the C1 cutover; the live owner is Convex `outboxRouting`.)
+      return err({
+        kind: "validation",
+        message: "delivery_outbox is a direct-payload family, not event-mapped",
+      });
     case "memory_mutation":
       // memory_mutation is a DIRECT-payload family (the harness enqueues a
       // fully-formed memory op, not an agent-run event to map). It is handled by

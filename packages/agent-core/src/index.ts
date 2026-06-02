@@ -152,48 +152,11 @@ export {
 } from "./memory/write/supersede-policy.js";
 
 export {
-  ConsolidationInputSchema,
-  type ConsolidationInput,
-} from "./memory/consolidate/consolidation-input-schema.js";
-
-export {
-  ConsolidationModelOutputSchema,
-  ConsolidationOpSchema,
-  type ConsolidationModelOutput,
-  type ConsolidationOp,
-} from "./memory/consolidate/consolidation-output-schema.js";
-
-export type {
-  ModelRoutingPort,
-  ModelRoutingRequest,
-  ModelRoutingResult,
-} from "./memory/consolidate/model-routing-port.js";
-
-export {
-  runMemoryConsolidation,
-  type ConsolidationApplyKind,
-  type ConsolidationApplyResult,
-  type ConsolidationDeps,
-  type ConsolidationSummary,
-} from "./memory/consolidate/run-memory-consolidation.js";
-
-export {
-  EmployeeRuntimeConfigSchema,
-  type EmployeeRuntimeConfig,
-} from "./employees/types.js";
-
-export {
   buildRuntimeIdentityContext,
   RuntimeIdentityContextSchema,
   type BuildRuntimeIdentityContextInput,
   type RuntimeIdentityContext,
 } from "./employees/identity-context.js";
-
-export {
-  createEmployeeRuntime,
-  type EmployeeIdentityOverrides,
-  type EmployeeRuntime,
-} from "./employees/factory.js";
 
 export {
   PROMPT_FRAGMENT_COUNT_MAX,
@@ -296,11 +259,6 @@ export {
 } from "./model-routing/model-invoker-port.js";
 
 export {
-  createDefaultModelRoutingPort,
-  type CreateDefaultModelRoutingPortOptions,
-} from "./model-routing/default-model-routing-port.js";
-
-export {
   CredentialTypeSchema,
   type CredentialType,
 } from "./credentials/credential-type.js";
@@ -375,7 +333,6 @@ export { mapArtifactMetadataEvent } from "./projection/event-mappers/artifact-me
 export { mapResultRefMetadataEvent } from "./projection/event-mappers/result-ref-metadata-mapper.js";
 export { mapApprovalOrInterruptEvent } from "./projection/event-mappers/approval-or-interrupt-mapper.js";
 export { mapAuditEvent } from "./projection/event-mappers/audit-event-mapper.js";
-export { mapDeliveryOutboxEvent } from "./projection/event-mappers/delivery-outbox-mapper.js";
 
 export {
   flushProjectionQueue,
@@ -492,24 +449,6 @@ export {
 } from "./projection/event-mappers/result-ref-promotion-mapper.js";
 
 export {
-  ARTIFACT_APPROVAL_REFS,
-  ArtifactApprovalRefSchema,
-  type ArtifactApprovalRef,
-} from "./approvals/artifact-refs.js";
-
-export {
-  buildEditProposalDescriptor,
-  EDIT_PROPOSAL_MODES,
-  EditProposalDescriptorSchema,
-  EditProposalModeSchema,
-  MAX_EDIT_PROPOSAL_BYTES,
-  type BuildEditProposalInput,
-  type EditProposalDescriptor,
-  type EditProposalError,
-  type EditProposalMode,
-} from "./approvals/edit-proposal.js";
-
-export {
   ModelUsageInputSchema,
   ToolCallBillingInputSchema,
   type ModelUsageInput,
@@ -533,40 +472,6 @@ export {
   type InMemoryBillingMeter,
 } from "./billing/in-memory-billing-meter.js";
 
-export {
-  ChannelTypeSchema,
-  InboundChannelContextSchema,
-  type ChannelType,
-  type InboundChannelContext,
-} from "./channel-routing/inbound-channel-context.js";
-
-export {
-  DeliveryFormatSchema,
-  DeliveryTargetSchema,
-  type DeliveryFormat,
-  type DeliveryTarget,
-} from "./channel-routing/delivery-target.js";
-
-export {
-  OutboundMessageDraftSchema,
-  RouteOutboundDecisionSchema,
-  RouteOutboundInputSchema,
-  type ChannelRoutingPolicy,
-  type OutboundMessageDraft,
-  type RouteOutboundDecision,
-  type RouteOutboundInput,
-} from "./channel-routing/channel-routing-policy.js";
-
-export { createStickyChannelRoutingPolicy } from "./channel-routing/policies/sticky-routing.js";
-
-export {
-  routeOutboundMessage,
-  RouteOutboundMessageEventSchema,
-  type HandleRouteOutboundOptions,
-  type RouteOutboundMessageEvent,
-  type RouteOutboundOutcome,
-} from "./channel-routing/route-outbound-message.js";
-
 // Approvals — risk classification and reuse-key derivation (Phase 09 chunk 1).
 export {
   ApprovalCategorySchema,
@@ -583,108 +488,8 @@ export {
   RiskLevelSchema,
   type RiskLevel,
 } from "./approvals/risk-level.js";
-export {
-  ApprovalRefSchema,
-  ClassifyRiskInputSchema,
-  classifyRisk,
-  RiskReasonCodeSchema,
-  type ApprovalRef,
-  type ClassifyRiskInput,
-  type RiskClassification,
-  type RiskReasonCode,
-} from "./approvals/risk-rules.js";
-export {
-  derivedReuseKey,
-  ReuseKeySchema,
-  type DeriveReuseKeyInput,
-  type ReuseKey,
-} from "./approvals/reuse-key.js";
 
-// Approvals — grant + lease ports (Phase 09 chunk 2).
-export {
-  ApprovalIdSchema,
-  FindMatchingGrantRequestSchema,
-  GrantIdSchema,
-  GrantMatchSchema,
-  GrantMatchSpecificitySchema,
-  type ApprovalId,
-  type FindMatchingGrantRequest,
-  type GrantId,
-  type GrantMatch,
-  type GrantMatchSpecificity,
-  type GrantPort,
-} from "./approvals/grant-port.js";
-export {
-  IdempotencyKeySchema as ApprovalIdempotencyKeySchema,
-  LeaseApproveRequestSchema,
-  LeaseBeginRequestSchema,
-  LeaseClaimRequestSchema,
-  LeaseCompleteRequestSchema,
-  LeaseDenyRequestSchema,
-  LeaseHookTokenSchema,
-  LeaseTokenSchema,
-  LeaseVerifyRequestSchema,
-  LocalDecisionSchema,
-  type IdempotencyKey as ApprovalIdempotencyKey,
-  type LeaseApproveRequest,
-  type LeaseApproveResult,
-  type LeaseBeginRequest,
-  type LeaseBeginResult,
-  type LeaseClaimRequest,
-  type LeaseClaimResult,
-  type LeaseCompleteRequest,
-  type LeaseCompleteResult,
-  type LeaseDenyRequest,
-  type LeaseDenyResult,
-  type LeaseHookToken,
-  type LeasePort,
-  type LeaseToken,
-  type LeaseVerifyRequest,
-  type LeaseVerifyResult,
-  type LocalDecision,
-} from "./approvals/lease-port.js";
-export {
-  matchGrant,
-  type MatchGrantInput,
-} from "./approvals/grant-matcher.js";
-export {
-  runGated,
-  type GatedExecutor,
-  type RunGatedArgs,
-  type RunGatedError,
-  type RunGatedOutcome,
-  type RunGatedSuccess,
-} from "./approvals/lease-policy.js";
-export {
-  createInMemoryGrantPort,
-  type InMemoryGrantPort,
-  type InMemoryGrantSeed,
-} from "./approvals/in-memory-grant-port.js";
-export {
-  asIdempotencyKey,
-  createInMemoryLeasePort,
-  type CreateInMemoryLeasePortOptions,
-  type InMemoryLeasePort,
-} from "./approvals/in-memory-lease-port.js";
-
-// Approvals — workflow hook bridge + resume command (Phase 09 chunk 3).
-export {
-  WorkflowHookCreateRequestSchema,
-  WorkflowHookCreateResultSchema,
-  WorkflowHookResumeRequestSchema,
-  WorkflowHookResumeResultSchema,
-  type WorkflowHookCreateRequest,
-  type WorkflowHookCreateResult,
-  type WorkflowHookPort,
-  type WorkflowHookResumeRequest,
-  type WorkflowHookResumeResult,
-} from "./approvals/workflow-hook-port.js";
-export {
-  createWorkflowHookBridge,
-  type CreateWorkflowHookBridgeArgs,
-  type WorkflowHookBridge,
-  type WorkflowHookBridgeError,
-} from "./approvals/workflow-hook-bridge.js";
+// Approvals — interrupt payload schemas (Phase 09 chunk 3).
 export {
   ApprovalInterruptPayloadSchema,
   ConnectionRequiredInterruptPayloadSchema,
@@ -702,20 +507,6 @@ export {
   type InterruptResumePayload,
   type UserInputInterruptPayload,
 } from "./approvals/interrupt-payload.js";
-export {
-  resumeApproval,
-  ResumeApprovalActorSchema,
-  type ResumeApprovalActor,
-  type ResumeApprovalArgs,
-  type ResumeApprovalError,
-  type ResumeApprovalOutcome,
-  type ResumeApprovalSuccess,
-} from "./approvals/resume-command.js";
-export {
-  createInMemoryWorkflowHookPort,
-  type CreateInMemoryWorkflowHookPortOptions,
-  type InMemoryWorkflowHookPort,
-} from "./approvals/in-memory-workflow-hook-port.js";
 
 // Approvals — display descriptor (Phase 09 chunk 5).
 export {
@@ -733,18 +524,9 @@ export {
   type GrantMode,
 } from "./approvals/approval-card-descriptor.js";
 
-// Approvals — engine + display copy (Phase 09 chunk 4).
-export {
-  ApprovalDecisionKindSchema,
-  type ApprovalDecision,
-  type ApprovalDecisionKind,
-  type ApprovalPolicyEvaluateInput,
-  type ApprovalPolicyPort,
-} from "./approvals/approval-policy-port.js";
-export {
-  createApprovalPolicy,
-  type CreateApprovalPolicyArgs,
-} from "./approvals/approval-policy.js";
+// Approvals — display copy formatter (Phase 09 chunk 4). Live: consumed by the
+// web approval UI (`apps/web/.../approvals/approval-card.tsx`) and the
+// role-access settings client. NOT part of the deleted approval/risk engine.
 export {
   formatApprovalCopy,
   substituteHome,
@@ -752,25 +534,6 @@ export {
   type ApprovalCopyCategory as ApprovalFormatterCategory,
   type ApprovalCopyInput,
 } from "./approvals/interrupt-formatter.js";
-
-// Approvals — audit (Phase 09 chunk 6).
-export {
-  ApprovalAuditEventSchema,
-  ApprovalAuditEventTypeSchema,
-  type ApprovalAuditEvent,
-  type ApprovalAuditEventType,
-  type ApprovalAuditPort,
-} from "./approvals/audit-port.js";
-export {
-  recordApprovalAudit,
-  shouldAudit,
-  type RecordApprovalAuditArgs,
-  type RecordApprovalAuditOutcome,
-} from "./approvals/audit.js";
-export {
-  createInMemoryApprovalAuditPort,
-  type InMemoryApprovalAuditPort,
-} from "./approvals/in-memory-audit-port.js";
 
 // Approvals — connection lookup port (Phase 12 / Chunk 5, DP-12-g).
 export {
