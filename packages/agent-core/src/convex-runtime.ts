@@ -107,3 +107,17 @@ export {
   type EvidenceCaptureInput,
   type EvidenceCapturePort,
 } from "./memory/evidence-capture.js";
+
+export {
+  DEFAULT_RECALL_DEADLINE_MS,
+  runRecall,
+  type RunRecallInput,
+  type RunRecallResult,
+} from "./memory/retrieval/run-recall.js";
+
+export {
+  RecallResultSchema,
+  type RecallPort,
+  type RecallRequest,
+  type RecallResult,
+} from "./memory/retrieval/recall-port.js";
