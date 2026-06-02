@@ -135,6 +135,7 @@ export {
   type WorkspaceGrant,
   type ResultRefStorage,
   type AgentHostStartRunRequest,
+  type AgentHostStartRunRendererRequest,
   type AgentHostStartRunResponse,
   type AgentHostCancelRunRequest,
   type AgentHostCancelRunResponse,

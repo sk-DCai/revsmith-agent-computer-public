@@ -121,6 +121,9 @@ describe("agentHostStartRunRequestSchema", () => {
     agentRunId: "run-1",
     agentThreadId: "thread-1",
     conversationId: "conv-1",
+    // P2: the authenticated tenant the run is scoped to. Stamped by the desktop
+    // main process from the signed-in auth state before this schema parses.
+    orgId: "org-1",
     employeeId: "emp-1",
     modelRoute: "anthropic/claude-3-5-sonnet",
     grants: [validGrant],
@@ -133,6 +136,17 @@ describe("agentHostStartRunRequestSchema", () => {
 
   it("accepts a representative valid payload", () => {
     expect(agentHostStartRunRequestSchema.safeParse(valid).success).toBe(true);
+  });
+
+  it("rejects when orgId is missing", () => {
+    const { orgId: _omit, ...rest } = valid;
+    expect(agentHostStartRunRequestSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it("rejects when orgId is empty", () => {
+    expect(
+      agentHostStartRunRequestSchema.safeParse({ ...valid, orgId: "" }).success,
+    ).toBe(false);
   });
 
   it("accepts an optional workflowRunId", () => {

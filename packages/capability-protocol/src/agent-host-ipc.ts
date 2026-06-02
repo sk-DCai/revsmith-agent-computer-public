@@ -159,6 +159,17 @@ export const agentHostStartRunRequestSchema = z.object({
   agentRunId: agentRunIdSchema,
   agentThreadId: z.string().min(1),
   conversationId: z.string().min(1),
+  /**
+   * P2 — the authenticated tenant the run is scoped to. The desktop MAIN
+   * process stamps this from the signed-in auth state
+   * (`services.auth.getState().orgId`, derived from the Clerk JWT `org_id`
+   * claim) before forwarding to the agent-host child, OVERRIDING any value a
+   * renderer supplied. It is therefore authenticated, never attacker-supplied:
+   * the agent-host child re-validates it here, but tenant isolation rests on
+   * the main-process stamp, not on renderer-supplied input. Replaces the old
+   * `org:${conversationId}` synthetic fallback.
+   */
+  orgId: z.string().min(1),
   workflowRunId: z.string().min(1).optional(),
   employeeId: z.string().min(1),
   modelRoute: modelRouteSchema,
@@ -191,6 +202,18 @@ export const agentHostStartRunRequestSchema = z.object({
 
 export type AgentHostStartRunRequest = z.infer<
   typeof agentHostStartRunRequestSchema
+>;
+
+/**
+ * P2 — the renderer-facing slice of the start-run request. The renderer builds
+ * everything EXCEPT `orgId`; the desktop main process stamps the authenticated
+ * tenant from the signed-in auth state before parsing the full
+ * `agentHostStartRunRequestSchema` and forwarding to the agent-host child. This
+ * makes it structurally impossible for a renderer to choose its own tenant.
+ */
+export type AgentHostStartRunRendererRequest = Omit<
+  AgentHostStartRunRequest,
+  "orgId"
 >;
 
 export const agentHostStartRunResponseSchema = z.discriminatedUnion("ok", [
