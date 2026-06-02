@@ -36,6 +36,7 @@ const PAIRS = [
   { sqlFile: "0001_init.sql", constName: "INITIAL_SCHEMA_SQL" },
   { sqlFile: "0002_messages.sql", constName: "MESSAGES_SCHEMA_SQL" },
   { sqlFile: "0003_message_cursor.sql", constName: "MESSAGE_CURSOR_SCHEMA_SQL" },
+  { sqlFile: "0004_projection_dead.sql", constName: "PROJECTION_DEAD_SCHEMA_SQL" },
 ];
 
 function fail(lines) {

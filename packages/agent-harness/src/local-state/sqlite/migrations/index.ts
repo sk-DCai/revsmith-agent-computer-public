@@ -185,8 +185,9 @@ CREATE TABLE sync_cursors (
 // copies must not collide).
 //
 // Kept byte-identical to `0004_projection_dead.sql` (same convention the v1/v2/v3
-// consts follow — the package ships TS source, not bundled .sql).
-const PROJECTION_DEAD_SCHEMA_SQL = `
+// consts follow — the package ships TS source, not bundled .sql). Exported so the
+// SQL/const drift guard (sql-drift.test.ts + scripts/check-sql-drift.mjs) can pair it.
+export const PROJECTION_DEAD_SCHEMA_SQL = `
 CREATE TABLE projection_queue_dead (
   item_id          TEXT PRIMARY KEY,
   item_kind        TEXT    NOT NULL,
@@ -239,6 +240,11 @@ export const SCHEMA_DDL_SOURCES: readonly {
     version: 3,
     sqlFile: "0003_message_cursor.sql",
     inlineConst: MESSAGE_CURSOR_SCHEMA_SQL,
+  },
+  {
+    version: 4,
+    sqlFile: "0004_projection_dead.sql",
+    inlineConst: PROJECTION_DEAD_SCHEMA_SQL,
   },
 ];
 
