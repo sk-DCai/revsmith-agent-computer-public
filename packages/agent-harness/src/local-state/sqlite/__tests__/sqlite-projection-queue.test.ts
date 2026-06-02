@@ -4,7 +4,8 @@
 // - Idempotency-key dedup via the UNIQUE index on `idempotency_key`
 // - Handler-err keeps items enqueued; handler-ok deletes only the flushed batch
 // - Crash-mid-handler (close before DELETE) preserves items on reopen
-// - Corrupt rows fail the batch; bad maxBatch returns validation_error
+// - Corrupt rows are quarantined to projection_queue_dead (P5) so good rows
+//   still flush; bad maxBatch returns validation_error
 
 import fs from "node:fs";
 import os from "node:os";
@@ -301,12 +302,33 @@ describe("createSqliteProjectionQueue - crash safety", () => {
   });
 });
 
-describe("createSqliteProjectionQueue - corrupt rows", () => {
-  it("fails the batch when a selected row has non-JSON payload", async () => {
-    const q = createSqliteProjectionQueue({ store });
-    await q.enqueue(makeItem("good-1", 1));
+// P5 (Projection-queue retention): a corrupt row used to fail the WHOLE batch
+// and stay at the head of the FIFO, blocking projection forever with no
+// observability. It is now MOVED into the `projection_queue_dead` quarantine
+// table so the good rows flush and the bad row never re-blocks the hot path.
+describe("createSqliteProjectionQueue - corrupt-row quarantine (P5)", () => {
+  interface DeadRow {
+    readonly item_id: string;
+    readonly payload_json: string;
+    readonly dead_reason: string;
+    readonly dead_at: string;
+  }
 
-    // Inject a corrupt row via raw SQL.
+  function deadRows(): readonly DeadRow[] {
+    return store
+      .prepare<[], DeadRow>(
+        "SELECT item_id, payload_json, dead_reason, dead_at " +
+          "FROM projection_queue_dead ORDER BY item_id",
+      )
+      .all();
+  }
+
+  function insertRawRow(
+    itemId: string,
+    itemKind: string,
+    seq: number,
+    payloadJson: string,
+  ): void {
     store
       .prepare<
         [string, string, string, number, string, string, string],
@@ -316,15 +338,13 @@ describe("createSqliteProjectionQueue - corrupt rows", () => {
           "(item_id, item_kind, agent_run_id, seq, idempotency_key, payload_json, enqueued_at) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(
-        "corrupt",
-        "message_timeline",
-        RUN_A,
-        2,
-        `${RUN_A}:2:message_timeline`,
-        "not-json",
-        FIXED_DATE,
-      );
+      .run(itemId, itemKind, RUN_A, seq, `${RUN_A}:${seq}:${itemKind}`, payloadJson, FIXED_DATE);
+  }
+
+  it("quarantines a non-JSON payload row and flushes the surrounding good rows", async () => {
+    const q = createSqliteProjectionQueue({ store });
+    await q.enqueue(makeItem("good-1", 1));
+    insertRawRow("corrupt", "message_timeline", 2, "not-json");
     await q.enqueue(makeItem("good-3", 3));
 
     const seen: string[] = [];
@@ -332,64 +352,104 @@ describe("createSqliteProjectionQueue - corrupt rows", () => {
       for (const it of items) seen.push(it.itemId);
       return ok(undefined);
     });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toMatchObject({
-        kind: "programmer_error",
-        message: expect.stringContaining("corrupt projection_queue payload"),
-      });
+
+    // The good rows flushed; the batch did NOT fail.
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.flushed).toBe(2);
+      expect(result.value.failed).toBe(0);
     }
-    expect(seen).toEqual([]);
-    // Nothing is deleted: callers need a repair/audit path rather than silent
-    // ordered replay drift.
-    const remaining = store
-      .prepare<[], { item_id: string }>(
-        "SELECT item_id FROM projection_queue ORDER BY seq",
-      )
-      .all();
-    expect(remaining.map((r) => r.item_id)).toEqual([
-      "good-1",
-      "corrupt",
-      "good-3",
-    ]);
+    expect(seen).toEqual(["good-1", "good-3"]);
+
+    // The live queue is empty (good rows deleted on flush, corrupt row moved).
+    expect(rowCount()).toBe(0);
+
+    // The corrupt row is quarantined with its raw payload + a reason preserved.
+    const dead = deadRows();
+    expect(dead.map((r) => r.item_id)).toEqual(["corrupt"]);
+    expect(dead[0]?.payload_json).toBe("not-json");
+    expect(dead[0]?.dead_reason).toContain("corrupt projection_queue payload");
+    expect(Number.isNaN(Date.parse(dead[0]?.dead_at ?? ""))).toBe(false);
   });
 
-  it("fails the batch when a row envelope fails ProjectionQueueItemSchema", async () => {
+  it("quarantines a row whose envelope fails ProjectionQueueItemSchema", async () => {
     const q = createSqliteProjectionQueue({ store });
     await q.enqueue(makeItem("good-1", 1));
-
-    // Insert a row with structurally-valid JSON but an unknown itemKind.
-    store
-      .prepare<
-        [string, string, string, number, string, string, string],
-        unknown
-      >(
-        "INSERT INTO projection_queue " +
-          "(item_id, item_kind, agent_run_id, seq, idempotency_key, payload_json, enqueued_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        "bad-kind",
-        "not_a_known_kind",
-        RUN_A,
-        2,
-        `${RUN_A}:2:not_a_known_kind`,
-        JSON.stringify({ id: "bad" }),
-        FIXED_DATE,
-      );
+    insertRawRow(
+      "bad-kind",
+      "not_a_known_kind",
+      2,
+      JSON.stringify({ id: "bad" }),
+    );
 
     const seen: string[] = [];
     const result = await q.flush(async (items) => {
       for (const it of items) seen.push(it.itemId);
       return ok(undefined);
     });
-    expect(result.isErr()).toBe(true);
-    if (result.isErr()) {
-      expect(result.error).toMatchObject({
-        kind: "validation_error",
-        message: expect.stringContaining("corrupt projection_queue row"),
-      });
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) expect(result.value.flushed).toBe(1);
+    expect(seen).toEqual(["good-1"]);
+
+    const dead = deadRows();
+    expect(dead.map((r) => r.item_id)).toEqual(["bad-kind"]);
+    expect(dead[0]?.dead_reason).toContain("corrupt projection_queue row");
+  });
+
+  it("a quarantined corrupt row is NOT re-scanned on the next flush", async () => {
+    const q = createSqliteProjectionQueue({ store });
+    insertRawRow("corrupt", "message_timeline", 1, "not-json");
+
+    // First flush quarantines it.
+    const first = await q.flush(async () => ok(undefined));
+    expect(first.isOk()).toBe(true);
+    expect(rowCount()).toBe(0);
+    expect((await q.deadCount())._unsafeUnwrap()).toBe(1);
+
+    // A later good row flushes cleanly — the dead row never re-enters the batch.
+    await q.enqueue(makeItem("good-2", 2));
+    const seen: string[] = [];
+    const second = await q.flush(async (items) => {
+      for (const it of items) seen.push(it.itemId);
+      return ok(undefined);
+    });
+    expect(second.isOk()).toBe(true);
+    expect(seen).toEqual(["good-2"]);
+    // Dead count is unchanged — the corrupt row was not re-quarantined.
+    expect((await q.deadCount())._unsafeUnwrap()).toBe(1);
+  });
+
+  it("deadCount reflects the number of quarantined rows", async () => {
+    const q = createSqliteProjectionQueue({ store });
+    expect((await q.deadCount())._unsafeUnwrap()).toBe(0);
+
+    insertRawRow("c1", "message_timeline", 1, "not-json");
+    insertRawRow("c2", "message_timeline", 2, "also-not-json");
+    await q.flush(async () => ok(undefined));
+
+    expect((await q.deadCount())._unsafeUnwrap()).toBe(2);
+  });
+
+  it("an all-corrupt batch quarantines every row and reports flushed=0", async () => {
+    const q = createSqliteProjectionQueue({ store });
+    insertRawRow("c1", "message_timeline", 1, "not-json");
+    insertRawRow("c2", "message_timeline", 2, "still-not-json");
+
+    let handlerCalled = false;
+    const result = await q.flush(async () => {
+      handlerCalled = true;
+      return ok(undefined);
+    });
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.flushed).toBe(0);
+      expect(result.value.failed).toBe(0);
     }
-    expect(seen).toEqual([]);
+    // Nothing parsable to hand the handler.
+    expect(handlerCalled).toBe(false);
+    expect(rowCount()).toBe(0);
+    expect((await q.deadCount())._unsafeUnwrap()).toBe(2);
   });
 });

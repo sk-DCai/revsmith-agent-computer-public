@@ -16,7 +16,7 @@ import type { HarnessError } from "../../../runtime/errors.js";
 import { toStorageHarnessError } from "../errors.js";
 import type { SqliteStore } from "../sqlite-store.js";
 
-export const LOCAL_STATE_SCHEMA_VERSION = 3;
+export const LOCAL_STATE_SCHEMA_VERSION = 4;
 
 export interface LocalStateMigration {
   readonly version: number;
@@ -172,6 +172,35 @@ CREATE TABLE sync_cursors (
 );
 `;
 
+// P5 (Projection-queue retention): dead-letter quarantine for the outbox. A
+// corrupt / unparseable `projection_queue` row used to fail the WHOLE flush
+// batch and remain at the head of the FIFO, blocking ALL projection for that DB
+// on every subsequent flush — forever, with no observability. `flush()` now
+// moves the single corrupt row OUT of the hot path into this table and proceeds
+// with the rest of the batch; the dead-row count is the observability counter
+// surfaced through the retention audit (`audit_purge_log` class
+// `projection_queue_dead`). Same columns as `projection_queue` plus quarantine
+// metadata, with NO UNIQUE on idempotency_key (a re-enqueue of a logically
+// identical item must still be allowed in the live queue, and multiple dead
+// copies must not collide).
+//
+// Kept byte-identical to `0004_projection_dead.sql` (same convention the v1/v2/v3
+// consts follow — the package ships TS source, not bundled .sql).
+const PROJECTION_DEAD_SCHEMA_SQL = `
+CREATE TABLE projection_queue_dead (
+  item_id          TEXT PRIMARY KEY,
+  item_kind        TEXT    NOT NULL,
+  agent_run_id     TEXT    NOT NULL,
+  seq              INTEGER NOT NULL,
+  idempotency_key  TEXT    NOT NULL,
+  payload_json     TEXT    NOT NULL,
+  enqueued_at      TEXT    NOT NULL,
+  dead_reason      TEXT    NOT NULL,
+  dead_at          TEXT    NOT NULL
+);
+CREATE INDEX idx_projection_queue_dead_at ON projection_queue_dead(dead_at);
+`;
+
 /**
  * Ordered, append-only migration list. To add a migration:
  *   1. Drop NNNN_<name>.sql in this directory.
@@ -183,6 +212,7 @@ export const MIGRATIONS: readonly LocalStateMigration[] = [
   { version: 1, name: "init", sql: INITIAL_SCHEMA_SQL },
   { version: 2, name: "messages", sql: MESSAGES_SCHEMA_SQL },
   { version: 3, name: "message_cursor", sql: MESSAGE_CURSOR_SCHEMA_SQL },
+  { version: 4, name: "projection_dead", sql: PROJECTION_DEAD_SCHEMA_SQL },
 ];
 
 const SchemaMigrationRowSchema = z.object({

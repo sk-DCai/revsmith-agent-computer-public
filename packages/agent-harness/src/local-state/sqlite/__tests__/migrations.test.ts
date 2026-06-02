@@ -258,6 +258,7 @@ describe("runMigrations", () => {
         "messages",
         "preview_cache",
         "projection_queue",
+        "projection_queue_dead",
         "replay_snapshots",
         "result_ref_bodies",
         "result_refs",
@@ -286,6 +287,92 @@ describe("runMigrations", () => {
       }
     } finally {
       store.close();
+    }
+  });
+
+  // P5 (Projection-queue retention): migration v4 adds the dead-letter
+  // quarantine table the projection-queue flush moves corrupt rows into.
+  it("creates the v4 projection_queue_dead table", () => {
+    const store = freshStore();
+    try {
+      const run = runMigrations(store);
+      expect(run.isOk()).toBe(true);
+      expect(tableNames(store)).toContain("projection_queue_dead");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("v4 projection_queue_dead carries quarantine metadata columns", () => {
+    const store = freshStore();
+    try {
+      runMigrations(store);
+      const cols = store
+        .prepare<[], { name: string; pk: number; notnull: number }>(
+          "PRAGMA table_info(projection_queue_dead)",
+        )
+        .all();
+      const names = cols.map((c) => c.name);
+      for (const expected of [
+        "item_id",
+        "item_kind",
+        "agent_run_id",
+        "seq",
+        "idempotency_key",
+        "payload_json",
+        "enqueued_at",
+        "dead_reason",
+        "dead_at",
+      ]) {
+        expect(names).toContain(expected);
+      }
+      // item_id is the PK; dead metadata is NOT NULL.
+      expect(cols.find((c) => c.pk === 1)?.name).toBe("item_id");
+      expect(cols.find((c) => c.name === "dead_reason")?.notnull).toBe(1);
+      expect(cols.find((c) => c.name === "dead_at")?.notnull).toBe(1);
+      // No UNIQUE on idempotency_key (unlike the live projection_queue): a
+      // re-enqueue must still be allowed and multiple dead copies must not
+      // collide. The only index is the dead_at sweep index.
+      const indexes = store
+        .prepare<[], { name: string }>(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='projection_queue_dead'",
+        )
+        .all()
+        .map((r) => r.name);
+      expect(indexes).toContain("idx_projection_queue_dead_at");
+    } finally {
+      store.close();
+    }
+  });
+
+  it("applies v4 on a DB that already has v1+v2+v3, then is idempotent", () => {
+    const upToV3 = freshStore();
+    const v1to3 = MIGRATIONS.filter((m) => m.version <= 3);
+    expect(v1to3.length).toBe(3);
+    try {
+      upToV3.exec(
+        "CREATE TABLE IF NOT EXISTS _schema_migrations (" +
+          "  version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL" +
+          ") WITHOUT ROWID;",
+      );
+      for (const m of v1to3) {
+        upToV3.transaction((tx) => {
+          tx.exec(m.sql);
+          tx.prepare(
+            "INSERT INTO _schema_migrations (version, applied_at) VALUES (?, ?)",
+          ).run(m.version, new Date().toISOString());
+        });
+      }
+      expect(tableNames(upToV3)).not.toContain("projection_queue_dead");
+
+      const applied = runMigrations(upToV3);
+      expect(applied.isOk() && applied.value.applied).toBe(MIGRATIONS.length - 3);
+      expect(tableNames(upToV3)).toContain("projection_queue_dead");
+
+      const rerun = runMigrations(upToV3);
+      expect(rerun.isOk() && rerun.value.applied).toBe(0);
+    } finally {
+      upToV3.close();
     }
   });
 

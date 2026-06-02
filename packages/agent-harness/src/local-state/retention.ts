@@ -36,11 +36,17 @@
 // it issues bulk DELETEs and reads only INTEGER counts (`changes`) and a
 // random UUID for the audit row. No payload Zod re-parse is required here.
 //
-// NOTE on `projection_queue`: there is intentionally NO retention class for
-// the projection queue. Corrupt rows in `projection_queue` are skipped during
-// `flush()` and remain in the table; there is no automated cleanup. Phase 08
-// will add observability (corrupt-row counter) and a manual drain path. Do
-// not add an auto-purge here without that escape valve.
+// P5 (Projection-queue retention): the projection-queue dead-letter store
+// (`projection_queue_dead`) DOES have a retention class. Corrupt /
+// unparseable `projection_queue` rows are moved out of the live FIFO into the
+// dead-letter table by `sqlite-projection-queue.ts::flush()` (so they can never
+// block the hot path again); this runner is the observability + cleanup
+// backstop. Every run records the SURVIVING dead-row count in the audit
+// `reason` (the corrupt-row counter the desktop surfaces), and purges dead rows
+// older than `projectionDeadDays` so the diagnostic table cannot grow forever.
+// The escape valve the original note required is the quarantine itself: nothing
+// is deleted until it has aged past the window AND has been preserved verbatim
+// for diagnostics.
 
 import { type Result, err, ok } from "neverthrow";
 import { z } from "zod";
@@ -66,6 +72,9 @@ export const RetentionClassSchema = z.enum([
   "result_ref_bodies",
   "preview_cache",
   "replay_snapshots",
+  // P5: projection-queue dead-letter quarantine. Counts surviving corrupt rows
+  // (observability) and purges aged ones.
+  "projection_queue_dead",
 ]);
 export type RetentionClass = z.infer<typeof RetentionClassSchema>;
 
@@ -104,6 +113,10 @@ export const RetentionPolicySchema = z.object({
   // implicit value (30 days = same as stream ledger) so behavior is
   // unchanged for callers that don't override.
   resultRefBodiesDays: z.number().int().positive().default(30),
+  // P5: dead-lettered projection rows are diagnostic. Keep them long enough for
+  // an operator to inspect, then purge so the quarantine table cannot grow
+  // unbounded. Default matches the stream-ledger window (30 days).
+  projectionDeadDays: z.number().int().positive().default(30),
 });
 
 export type RetentionPolicy = z.infer<typeof RetentionPolicySchema>;
@@ -181,6 +194,8 @@ interface RetentionStatements {
   readonly selectPurgeableBodies: Statement<[string], { readonly ref_id: string }>;
   readonly delBodyByRef: Statement<[string], unknown>;
   readonly markBodyDeleted: Statement<[string, string], unknown>;
+  readonly delDeadAged: Statement<[string], unknown>;
+  readonly countDead: Statement<[], { readonly c: number }>;
 }
 
 function prepareRetentionStatements(store: SqliteStore): RetentionStatements {
@@ -231,6 +246,14 @@ function prepareRetentionStatements(store: SqliteStore): RetentionStatements {
     markBodyDeleted: store.prepare<[string, string], unknown>(
       "UPDATE result_refs SET local_body_deleted_at = COALESCE(local_body_deleted_at, ?) " +
         "WHERE ref_id = ?",
+    ),
+    // P5: purge dead-lettered projection rows older than the cutoff; count the
+    // survivors for the observability audit row.
+    delDeadAged: store.prepare<[string], unknown>(
+      "DELETE FROM projection_queue_dead WHERE dead_at < ?",
+    ),
+    countDead: store.prepare<[], { readonly c: number }>(
+      "SELECT COUNT(*) AS c FROM projection_queue_dead",
     ),
   };
 }
@@ -290,6 +313,33 @@ function runClass(
   return entry;
 }
 
+/**
+ * P5: the projection-queue dead-letter class. Unlike the other classes, its
+ * audit `reason` is data-dependent (the surviving dead-row count), and that
+ * count must be read in the SAME transaction as the purge so it cannot drift.
+ * Mirrors `runClass`'s atomicity guarantee with the dead-specific bookkeeping.
+ */
+function runProjectionDeadClass(
+  store: SqliteStore,
+  ctx: RunCtx,
+  deadCutoff: string,
+): RetentionAuditEntry {
+  return store.transaction((_tx: SqliteTx): RetentionAuditEntry => {
+    ctx.stmts.delDeadAged.run(deadCutoff);
+    const rowsPurged = changesFrom(ctx.stmts);
+    const surviving = ctx.stmts.countDead.get()?.c ?? 0;
+    const auditEntry: RetentionAuditEntry = {
+      purgeId: crypto.randomUUID(),
+      className: "projection_queue_dead",
+      rowsPurged,
+      purgedAt: ctx.purgedAtIso,
+      reason: `surviving_dead_rows=${surviving}`,
+    };
+    writeAuditInTx(ctx.stmts, auditEntry);
+    return auditEntry;
+  });
+}
+
 export interface ApplyRetentionArgs {
   readonly store: SqliteStore;
   readonly policy?: RetentionPolicy;
@@ -331,6 +381,11 @@ export async function applyRetention(
   // field so it cannot drift silently when `streamLedgerDays` changes.
   const bodyCutoff = new Date(
     nowDate.getTime() - policy.resultRefBodiesDays * ONE_DAY_MS,
+  ).toISOString();
+  // P5: dead-lettered projection rows older than this are purged from the
+  // quarantine table.
+  const deadCutoff = new Date(
+    nowDate.getTime() - policy.projectionDeadDays * ONE_DAY_MS,
   ).toISOString();
 
   try {
@@ -399,6 +454,14 @@ export async function applyRetention(
         return totalDeleted;
       }),
     );
+
+    // P5: projection-queue dead-letter class. Purge aged quarantined rows,
+    // count the survivors, and write the audit row — all in ONE transaction so
+    // the purge and the recorded counter cannot drift. `rows_purged` is the
+    // aged rows removed this run; `reason` carries the SURVIVING dead-row count
+    // — the corrupt-row observability counter the desktop surfaces. Always
+    // emits an audit row (even at zero) so the table has no silent gaps.
+    out.push(runProjectionDeadClass(args.store, ctx, deadCutoff));
 
     if (policy.purgeResultRefBodies) {
       out.push(

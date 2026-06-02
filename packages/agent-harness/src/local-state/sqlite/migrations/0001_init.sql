@@ -86,7 +86,7 @@ CREATE INDEX idx_projection_queue_order ON projection_queue(agent_run_id, seq, e
 -- Retention audit (Chunk 7).
 CREATE TABLE audit_purge_log (
   purge_id    TEXT PRIMARY KEY,
-  class_name  TEXT NOT NULL,            -- stream_ledger|shell_logs|result_ref_bodies|preview_cache|replay_snapshots
+  class_name  TEXT NOT NULL,            -- stream_ledger|shell_logs|result_ref_bodies|preview_cache|replay_snapshots|projection_queue_dead (P5)
   rows_purged INTEGER NOT NULL,
   purged_at   TEXT NOT NULL,
   reason      TEXT

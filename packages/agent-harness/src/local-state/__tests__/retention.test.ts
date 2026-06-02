@@ -7,6 +7,8 @@
 //   manual purge deletes old local bodies and stamps metadata
 // - durable metadata in `result_refs` is NEVER deleted (preserved as a sanity
 //   check after running with purgeResultRefBodies=true)
+// - projection_queue_dead (P5): aged dead-letter rows are purged; the surviving
+//   corrupt-row count is recorded in the audit `reason` (observability counter)
 // - every class run writes an `audit_purge_log` row with the rows-purged count
 // DP-05-e default policy mapping is exercised by the per-class control test.
 
@@ -196,6 +198,31 @@ function insertProjectionQueueItem(args: {
   });
 }
 
+// P5: insert a quarantined (dead-lettered) projection row directly.
+function insertDeadRow(args: {
+  itemId: string;
+  seq: number;
+  deadAtIso: string;
+}): void {
+  store.transaction((tx: SqliteTx) => {
+    const ins = tx.prepare<
+      [string, number, string, string, string],
+      unknown
+    >(
+      "INSERT INTO projection_queue_dead " +
+        "(item_id, item_kind, agent_run_id, seq, idempotency_key, payload_json, enqueued_at, dead_reason, dead_at) " +
+        "VALUES (?, 'message_timeline', 'run_dead', ?, ?, 'not-json', ?, 'corrupt projection_queue payload', ?)",
+    );
+    ins.run(
+      args.itemId,
+      args.seq,
+      `run_dead:${args.seq}:message_timeline`,
+      NOW.toISOString(),
+      args.deadAtIso,
+    );
+  });
+}
+
 function countRows(table: string): number {
   const stmt = store.prepare<[], { c: number }>(
     `SELECT COUNT(*) AS c FROM ${table}`,
@@ -334,10 +361,12 @@ describe("applyRetention - audit_purge_log entries", () => {
       .all();
 
     // Defaults: stream_ledger + shell_logs + preview_cache + replay_snapshots
-    // + result_ref_bodies (5 entries; result_ref_bodies emits a "skipped"
-    // audit row when its opt-in gate is off, per Phase 05 review fix to keep
-    // the audit table the authoritative record of every retention pass).
-    expect(audit.length).toBe(5);
+    // + result_ref_bodies + projection_queue_dead (6 entries; result_ref_bodies
+    // emits a "skipped" audit row when its opt-in gate is off, and
+    // projection_queue_dead (P5) always emits its observability row, per the
+    // Phase 05 review fix to keep the audit table the authoritative record of
+    // every retention pass).
+    expect(audit.length).toBe(6);
     const map = new Map(audit.map((a) => [a.class_name, a.rows_purged]));
     expect(map.get("stream_ledger")).toBe(1);
     expect(map.get("shell_logs")).toBe(1);
@@ -346,6 +375,8 @@ describe("applyRetention - audit_purge_log entries", () => {
     expect(map.get("replay_snapshots")).toBe(0);
     // Gated-off body purge still emits a 0-row audit entry.
     expect(map.get("result_ref_bodies")).toBe(0);
+    // P5: no dead rows inserted -> 0 aged rows purged.
+    expect(map.get("projection_queue_dead")).toBe(0);
   });
 });
 
@@ -589,20 +620,75 @@ describe("createRetentionRunner", () => {
   });
 });
 
-// Final sanity: a no-op retention pass (empty DB) writes 5 zero-count rows
-// (one per class, including the gated-off result_ref_bodies skip-row) and
-// returns ok. Guards against the runner accidentally throwing on an empty
-// table.
+describe("applyRetention - projection_queue_dead (P5)", () => {
+  it("purges dead rows older than projectionDeadDays; keeps newer ones", async () => {
+    insertDeadRow({ itemId: "old", seq: 1, deadAtIso: isoDaysAgo(45) });
+    insertDeadRow({ itemId: "recent", seq: 2, deadAtIso: isoDaysAgo(5) });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const entry = auditByClass(r.value, "projection_queue_dead");
+    // One aged row purged; one survives.
+    expect(entry?.rowsPurged).toBe(1);
+    expect(countRows("projection_queue_dead")).toBe(1);
+    const survivor = store
+      .prepare<[], { item_id: string }>(
+        "SELECT item_id FROM projection_queue_dead",
+      )
+      .get();
+    expect(survivor?.item_id).toBe("recent");
+  });
+
+  it("records the surviving dead-row count in the audit reason (observability)", async () => {
+    insertDeadRow({ itemId: "d1", seq: 1, deadAtIso: isoDaysAgo(3) });
+    insertDeadRow({ itemId: "d2", seq: 2, deadAtIso: isoDaysAgo(3) });
+
+    const r = await applyRetention({ store, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const entry = auditByClass(r.value, "projection_queue_dead");
+    expect(entry?.rowsPurged).toBe(0);
+    expect(entry?.reason).toBe("surviving_dead_rows=2");
+
+    // The same counter is persisted to the audit log row.
+    const auditRow = store
+      .prepare<[], { reason: string | null }>(
+        "SELECT reason FROM audit_purge_log WHERE class_name = 'projection_queue_dead'",
+      )
+      .get();
+    expect(auditRow?.reason).toBe("surviving_dead_rows=2");
+  });
+
+  it("honors a per-class override (projectionDeadDays=1 purges 2-day-old rows)", async () => {
+    insertDeadRow({ itemId: "two-days", seq: 1, deadAtIso: isoDaysAgo(2) });
+    insertDeadRow({ itemId: "fresh", seq: 2, deadAtIso: isoMsAgo(60 * 1000) });
+
+    const policy = RetentionPolicySchema.parse({ projectionDeadDays: 1 });
+    const r = await applyRetention({ store, policy, now: NOW });
+    if (!r.isOk()) throw new Error("apply failed");
+
+    const entry = auditByClass(r.value, "projection_queue_dead");
+    expect(entry?.rowsPurged).toBe(1);
+    expect(entry?.reason).toBe("surviving_dead_rows=1");
+    expect(countRows("projection_queue_dead")).toBe(1);
+  });
+});
+
+// Final sanity: a no-op retention pass (empty DB) writes 6 zero-count rows
+// (one per class, including the gated-off result_ref_bodies skip-row and the
+// P5 projection_queue_dead observability row) and returns ok. Guards against
+// the runner accidentally throwing on an empty table.
 describe("applyRetention - empty DB", () => {
-  it("returns 5 zero-count audit entries on an empty DB", async () => {
+  it("returns 6 zero-count audit entries on an empty DB", async () => {
     const r = await applyRetention({ store, now: NOW });
     expect(r.isOk()).toBe(true);
     if (!r.isOk()) return;
-    expect(r.value.length).toBe(5);
+    expect(r.value.length).toBe(6);
     for (const e of r.value) expect(e.rowsPurged).toBe(0);
     // The audit log must have exactly the same entries; ok(...) value is the
     // truth source.
-    expect(countRows("audit_purge_log")).toBe(5);
+    expect(countRows("audit_purge_log")).toBe(6);
     // Sanity: `ok` import is used (silence noUnusedLocals).
     expect(typeof ok).toBe("function");
   });

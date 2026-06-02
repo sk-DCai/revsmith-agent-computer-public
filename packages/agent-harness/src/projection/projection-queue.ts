@@ -58,6 +58,15 @@ export interface ProjectionQueuePort {
     handler: ProjectionFlushHandler,
     opts?: ProjectionFlushOptions,
   ): Promise<Result<ProjectionFlushResult, HarnessError>>;
+  /**
+   * P5 (Projection-queue retention) — observability counter for corrupt /
+   * unflushable rows that `flush()` quarantined out of the hot FIFO into the
+   * dead-letter store. A persistently non-zero value means projection items are
+   * being permanently dropped from the live queue and need operator attention.
+   * The in-memory reference queue validates on enqueue and can never produce a
+   * corrupt row, so it always reports `0`.
+   */
+  deadCount(): Promise<Result<number, HarnessError>>;
 }
 
 const DEFAULT_MAX_BATCH = 100;
@@ -132,6 +141,12 @@ export function createInMemoryProjectionQueue(): ProjectionQueuePort {
         queuedKeys.delete(projectionIdempotencyKey(item));
       }
       return ok({ flushed: batch.length, failed: 0 });
+    },
+    async deadCount(): Promise<Result<number, HarnessError>> {
+      // The in-memory queue validates on enqueue and stores parsed items, so it
+      // can never quarantine a corrupt row. Always reports zero. The SQLite
+      // queue is the one that can dead-letter unparseable rows.
+      return ok(0);
     },
   };
 }
