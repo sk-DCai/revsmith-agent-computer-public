@@ -373,6 +373,37 @@ export type {
   AgentRunEventType,
 } from "./run-event.js";
 
+export {
+  HostRunDispatchAckSchema,
+  HostRunDispatchSchema,
+  parseHostRunDispatch,
+  parseHostRunDispatchAck,
+} from "./host-dispatch.js";
+export type {
+  HostRunDispatchAckPayload,
+  HostRunDispatchPayload,
+} from "./host-dispatch.js";
+
+export {
+  AgentRunDispatchEventDataSchema,
+  AgentRunResumeEventDataSchema,
+  InngestEventName,
+  OutboxDeliveryEventDataSchema,
+  ScheduleDueSweepEventDataSchema,
+  ScheduleFireEventDataSchema,
+  agentRunDispatchEventId,
+  agentRunResumeEventId,
+  outboxDeliveryEventId,
+  scheduleFireEventId,
+} from "./inngest-events.js";
+export type {
+  AgentRunDispatchEventData,
+  AgentRunResumeEventData,
+  OutboxDeliveryEventData,
+  ScheduleDueSweepEventData,
+  ScheduleFireEventData,
+} from "./inngest-events.js";
+
 // === W2-B2 (Package Boundary Review, WAVE-0 step 2) =========================
 // Pure compile-time type contracts + pure-zod type-schemas re-homed DOWN from
 // `@revsmith/agent-harness` so agent-core consumes the CONTRACTS from the

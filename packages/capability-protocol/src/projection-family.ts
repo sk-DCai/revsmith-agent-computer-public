@@ -7,10 +7,10 @@
 // re-exports these so every harness-internal importer keeps working unchanged.
 //
 // IMPORTANT (purity): only the PURE zod value schemas live here. The
-// `ProjectionQueuePort` / `ProjectionFlushHandler` interfaces and the in-memory
-// FIFO stay in the harness because they drag `neverthrow` + `HarnessError`,
-// which would pollute this leaf's zero-runtime-dep purity (a later boundary
-// slice flips the port to a core-owned `Result`).
+// `ProjectionQueuePort` / `ProjectionFlushHandler` stay out of this leaf because
+// they are runtime ports, not protocol schemas. Agent-core owns the neutral port
+// it consumes; harness owns concrete queue implementations and compatibility
+// exports for its local-state layer.
 //
 // `AgentRunIdSchema` is the canonical branded run-id schema; the harness
 // `runtime/run-config.ts` re-exports it so there is a single brand identity
