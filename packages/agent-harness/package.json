@@ -8,7 +8,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./convex-runtime": "./src/convex-runtime.ts"
+    "./convex-runtime": "./src/convex-runtime.ts",
+    "./runtime-host": "./src/runtime-host.ts"
   },
   "scripts": {
     "check:sql-drift": "node ./scripts/check-sql-drift.mjs",
