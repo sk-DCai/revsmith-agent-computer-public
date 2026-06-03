@@ -14,7 +14,7 @@
 // `ChatToolContext` shape) is now a port the caller supplies through
 // `RuntimeToolAdapterOptions`.
 //
-// The runtime wrappers (`apps/agent-worker`, `apps/desktop/electron/agent-host`)
+// The runtime wrappers (`apps/server-host`, `apps/desktop/electron/agent-host`)
 // wire concrete ports. The harness ships only the runtime-neutral composition.
 //
 // Vendor docs read:

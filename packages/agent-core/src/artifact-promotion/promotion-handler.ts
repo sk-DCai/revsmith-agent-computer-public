@@ -19,7 +19,7 @@
 //     `ProjectionQueuePort`.
 //
 // We do NOT call `flushProjectionQueue` here — that is owned by the
-// host process (apps/agent-worker or apps/desktop/electron/agent-host).
+// host process (apps/server-host or apps/desktop/electron/agent-host).
 // This module only enqueues.
 //
 // Phase 14: the current `artifact-metadata-mapper.ts` only knows about
@@ -36,7 +36,7 @@ import type {
   ProjectionItemKind,
   ProjectionQueueItem,
   ProjectionQueuePort,
-} from "@revsmith/agent-harness";
+} from "../projection/projection-queue-port.js";
 import { z } from "zod";
 import { err, ok, type Result } from "../shared/result.js";
 import type { ProjectionError } from "../projection/projection-error.js";
@@ -46,7 +46,7 @@ import {
   type ProjectionContext,
 } from "../projection/projection-writer-port.js";
 import { fnv1a32 } from "../shared/fnv1a32.js";
-import { extractHarnessQueueError } from "../shared/harness-error.js";
+import { extractProjectionQueueError } from "../shared/projection-queue-error.js";
 import {
   ArtifactDraftSchema,
   type ArtifactDraft,
@@ -214,10 +214,8 @@ export async function handleArtifactPromotion(
   const item: ProjectionQueueItem = {
     itemId,
     itemKind: ARTIFACT_METADATA_KIND,
-    // The harness brands `agentRunId`; agent-core does not export the
-    // brand. The in-memory queue's enqueue re-parses via
-    // `AgentRunIdSchema`, so the runtime string is validated there.
-    // Cast through the queue item shape.
+    // The protocol brands `agentRunId`; queue implementations re-parse through
+    // `AgentRunIdSchema`, so the runtime string is validated either way.
     agentRunId: options.context.agentRunId as ProjectionQueueItem["agentRunId"],
     seq,
     idempotencyKey,
@@ -228,7 +226,7 @@ export async function handleArtifactPromotion(
   const enqueueResult = await options.queue.enqueue(item);
   if (enqueueResult.isErr()) {
     return err(
-      extractHarnessQueueError(
+      extractProjectionQueueError(
         enqueueResult.error,
         "queue rejected artifact-promotion item",
       ),

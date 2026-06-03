@@ -1,10 +1,10 @@
-import {
-  createInMemoryProjectionQueue,
-  type ProjectionFlushHandler,
-  type ProjectionQueueItem,
-  type ProjectionQueuePort,
-} from "@revsmith/agent-harness";
 import { describe, expect, it } from "vitest";
+import { createTestProjectionQueue } from "../../projection/__tests__/projection-queue-test-helper.js";
+import type {
+  ProjectionFlushHandler,
+  ProjectionQueueItem,
+  ProjectionQueuePort,
+} from "../../projection/projection-queue-port.js";
 import type { ProjectionContext } from "../../projection/projection-writer-port.js";
 import { createSignalDrivenPromotionPolicy } from "../policies/signal-driven.js";
 import type { PromotedTaskDraft } from "../promoted-task-draft.js";
@@ -43,10 +43,8 @@ const baseEvent: PromotionCandidateEvent = {
   createdAt: Date.parse("2026-05-26T00:00:00.000Z"),
 };
 
-// Shim the neverthrow `Ok<void, HarnessError>` that the harness queue
-// expects without taking a runtime dep on neverthrow (agent-core's deps
-// are locked to zod + workspace packages, see DP-08-k). The queue only
-// calls `.isErr()` on the handler result.
+// Structural handler result accepted by the core queue port. Harness-backed
+// queues consume the same tiny surface at runtime.
 const HANDLER_OK = {
   value: undefined,
   isOk(): boolean {
@@ -73,7 +71,7 @@ async function drainQueue(
 
 describe("handlePromotionRequest", () => {
   it("enqueues a task_or_project item and returns promoted outcome on explicit reason", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
@@ -110,7 +108,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("returns deferred and does not enqueue on a lone local_compute tool call", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
@@ -140,7 +138,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("is idempotent on (agentRunId, todoId): second promote yields the same key", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
 
     const first = await handlePromotionRequest({
@@ -173,7 +171,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("derives a stable key from candidateTitle when todoId is absent", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
     const candidate: PromotionEvaluationInput = {
       ...baseCandidate,
@@ -204,7 +202,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("rejects an event whose candidate identity does not match the context", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
@@ -223,7 +221,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("rejects a malformed event payload via Zod boundary parse", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
 
     const result = await handlePromotionRequest({
@@ -239,7 +237,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("surfaces a validation error when the policy produces an invalid draft", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const badPolicy: TaskPromotionPolicy = {
       evaluate(): PromotionDecision {
         // Returning a draft with an invalid (empty) title exercises the
@@ -265,7 +263,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("surfaces an internal error when the policy throws", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const explodingPolicy: TaskPromotionPolicy = {
       evaluate(): PromotionDecision {
         throw new Error("boom");
@@ -286,7 +284,7 @@ describe("handlePromotionRequest", () => {
   });
 
   it("uses idFactory when provided", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createSignalDrivenPromotionPolicy();
     let calls = 0;
     const idFactory = () => {

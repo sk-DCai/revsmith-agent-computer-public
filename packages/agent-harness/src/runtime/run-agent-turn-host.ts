@@ -109,6 +109,24 @@ export interface HostStreamSink {
 export type HostRuntimeAdapterKind = "ai-sdk" | "codex";
 
 /**
+ * Codex app-server runtime placement/configuration. This is host-owned process
+ * config only; provider auth and durable approval persistence are intentionally
+ * separate seams wired by the host.
+ */
+export interface HostCodexRuntimeAdapterConfig {
+  /** Codex model id to request when the turn input does not force one. */
+  readonly modelId?: string;
+  /** Working directory for the spawned Codex process; server-host should keep this sandbox-scoped. */
+  readonly cwd?: string;
+  /** Path to the pinned Codex CLI binary in the runner image. */
+  readonly codexPath?: string;
+  /** Isolated process environment, for example a scoped CODEX_HOME. */
+  readonly env?: Readonly<Record<string, string>>;
+  /** Blocking approval wait timeout before the broker returns the safe cancel decision. */
+  readonly approvalTimeoutMs?: number;
+}
+
+/**
  * Runtime adapter port — selects the model runtime the host drives (AI SDK
  * `ToolLoopAgent`/`DurableAgent`, or Codex app-server). The host wrapper turns
  * this into the agent-core `StreamWriter` that runs the AI SDK `fullStream`;
@@ -119,6 +137,8 @@ export interface HostRuntimeAdapter<TTools extends ToolSet = ToolSet> {
   readonly kind: HostRuntimeAdapterKind;
   /** Tools available to this run; host-specific availability (e.g. desktop file tools). */
   readonly tools: TTools;
+  /** Present only when `kind === "codex"`. */
+  readonly codex?: HostCodexRuntimeAdapterConfig;
 }
 
 /**

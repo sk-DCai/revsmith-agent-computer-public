@@ -1,10 +1,10 @@
-import {
-  createInMemoryProjectionQueue,
-  type ProjectionFlushHandler,
-  type ProjectionQueueItem,
-  type ProjectionQueuePort,
-} from "@revsmith/agent-harness";
 import { describe, expect, it } from "vitest";
+import { createTestProjectionQueue } from "../../projection/__tests__/projection-queue-test-helper.js";
+import type {
+  ProjectionFlushHandler,
+  ProjectionQueueItem,
+  ProjectionQueuePort,
+} from "../../projection/projection-queue-port.js";
 import type { ProjectionContext } from "../../projection/projection-writer-port.js";
 import type { ArtifactDraft } from "../artifact-draft.js";
 import type {
@@ -47,9 +47,8 @@ const baseEvent: ArtifactPromotionCandidateEvent = {
   createdAt: Date.parse("2026-05-26T00:00:00.000Z"),
 };
 
-// Mirror the task-promotion test fake: shim the neverthrow `Ok` shape
-// without taking a runtime dep on neverthrow. The harness queue only
-// calls `.isErr()` on the handler result.
+// Mirror the task-promotion test fake: a structural handler result accepted by
+// the core queue port and harness-backed queues alike.
 const HANDLER_OK = {
   value: undefined,
   isOk(): boolean {
@@ -76,7 +75,7 @@ async function drainQueue(
 
 describe("handleArtifactPromotion", () => {
   it("enqueues an artifact_metadata item and returns promoted on explicitPromote", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const result = await handleArtifactPromotion({
@@ -115,7 +114,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("returns skipped and does not enqueue when explicitPromote is false", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const result = await handleArtifactPromotion({
@@ -139,7 +138,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("returns skipped via never-promote policy without enqueuing", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createNeverPromotePolicy();
 
     const result = await handleArtifactPromotion({
@@ -157,7 +156,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("is idempotent on (agentRunId, toolCallId, resultRefId)", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const first = await handleArtifactPromotion({
@@ -188,7 +187,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("derives a stable seq from resultRefId alone when toolCallId is absent", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
     const candidate: ArtifactPromotionEvaluationInput = {
       ...baseCandidate,
@@ -220,7 +219,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("derives a different seq when toolCallId differs but resultRefId matches", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const first = await handleArtifactPromotion({
@@ -257,7 +256,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("rejects an event whose candidate identity does not match the context", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const result = await handleArtifactPromotion({
@@ -276,7 +275,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("rejects a malformed event payload via Zod boundary parse", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
 
     const result = await handleArtifactPromotion({
@@ -292,7 +291,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("surfaces a validation error when the policy produces an invalid draft", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const badPolicy: ArtifactPromotionPolicy = {
       evaluate(): ArtifactPromotionDecision {
         // Empty title violates the bounds. Cast through unknown to
@@ -317,7 +316,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("surfaces an internal error when the policy throws", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const explodingPolicy: ArtifactPromotionPolicy = {
       evaluate(): ArtifactPromotionDecision {
         throw new Error("boom");
@@ -338,7 +337,7 @@ describe("handleArtifactPromotion", () => {
   });
 
   it("uses idFactory when provided", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const policy = createManualOnlyPolicy();
     let calls = 0;
     const idFactory = () => {

@@ -1,4 +1,4 @@
-// Projection queue interface + in-memory FIFO.
+// Projection queue implementation + compatibility interface.
 //
 // Per DP-04-j (LOCKED) and docs/contracts/projection-queue-contract.md, Phase
 // 04 ships an append-only `enqueue(item)` + `flush(handler)` hook contract
@@ -9,8 +9,9 @@ import { type Result, err, ok } from "neverthrow";
 // P5 projection-family VALUE schemas now live in the zod-only
 // `@revsmith/capability-protocol` leaf (W1-L3 boundary move). Re-exported below
 // so existing harness-internal importers and the harness barrel keep their
-// paths. The `ProjectionQueuePort` interface + in-memory FIFO stay HERE because
-// they drag `neverthrow` + `HarnessError`, which must not pollute the leaf.
+// paths. Agent-core now owns the runtime-neutral port it consumes; the harness
+// keeps this neverthrow/HarnessError-flavored compatibility interface for its
+// local-state implementations and tests.
 import {
   type ProjectionItemKind,
   ProjectionItemKindSchema,

@@ -112,7 +112,7 @@ export type ConnectionLookupError = z.infer<typeof ConnectionLookupErrorSchema>;
  *
  * Implementations:
  *   - `createInMemoryConnectionLookupPort()` for unit tests (this package).
- *   - Convex adapter in apps/agent-worker / apps/web (Phase 14) — wraps
+ *   - Convex adapter in active host/web ingress wiring — wraps
  *     `internal.appConnections.internalGetEmployeeConnectionForToolkit`.
  */
 export interface ConnectionLookupPort {

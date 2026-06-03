@@ -1,9 +1,9 @@
 // Harness-side resume policy wrapper.
 //
-// Phase 04 does NOT call the vendor `resumeHook()` from `workflow/api`. That
-// call is bound by `apps/agent-worker` / Phase 08, because it requires the
-// Workflow runtime to be live. This module ships the policy layer that runs
-// BEFORE the vendor call:
+// Phase 04 does NOT call a durable-runtime resume primitive directly. That call
+// is bound by the active host/runtime integration because it requires the
+// durable wait implementation to be live. This module ships the policy layer
+// that runs BEFORE the vendor/runtime call:
 //   1. Payload is validated against the hook's declared schema.
 //   2. Idempotency key is checked against the caller-provided `seenKeys` set;
 //      duplicates short-circuit with `ok({ resumed: false })`.

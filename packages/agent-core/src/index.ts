@@ -342,6 +342,18 @@ export {
 } from "./projection/flush-projection-queue.js";
 
 export {
+  type ProjectionFlushHandler,
+  type ProjectionFlushOptions,
+  type ProjectionFlushResult,
+  type ProjectionItemKind,
+  ProjectionItemKindSchema,
+  type ProjectionQueueItem,
+  ProjectionQueueItemSchema,
+  type ProjectionQueuePort,
+  type ProjectionQueueResult,
+} from "./projection/projection-queue-port.js";
+
+export {
   createConvexProjectionWriter,
   type CreateConvexProjectionWriterOptions,
   type ProjectionMutationRefs,

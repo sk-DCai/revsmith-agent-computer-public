@@ -4,9 +4,9 @@
 // scheduled/webhook trigger) using a set of runtime-neutral ports. Concrete
 // implementations live elsewhere:
 //
-//   - cloud:   apps/agent-worker wraps DurableAgent + Workflow writable +
-//              Convex projection writer + Workflow abort signal.
-//   - desktop: apps/desktop/electron/agent-host wraps DurableAgent +
+//   - cloud:   apps/server-host wraps server runtime adapters +
+//              Convex projection writer + server cancellation signal.
+//   - desktop: apps/desktop/electron/agent-host wraps local runtime adapters +
 //              agent-host ledger writable + local SQLite projection queue +
 //              host cancellation signal.
 //
@@ -482,7 +482,7 @@ export interface PromptBuilderInput {
 
 /**
  * Runtime ports the turn loop requires. Runtime wrappers in
- * `apps/agent-worker` and `apps/desktop/electron/agent-host` construct one
+ * `apps/server-host` and `apps/desktop/electron/agent-host` construct one
  * of these and pass it to `runAgentTurn`.
  *
  * The 13 original ports cover history/tools/stream/projection/memory/etc.

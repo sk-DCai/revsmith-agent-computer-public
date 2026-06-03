@@ -25,9 +25,8 @@
 
 import { z } from "zod";
 // W1-L3 boundary move: pull the promotion-class enums from the zod-only
-// `capability-protocol` leaf instead of the bare `@revsmith/agent-harness`
-// barrel (which drags `better-sqlite3`/`@workflow/ai`). This severs the
-// bare-barrel VALUE edge from agent-core.
+// `capability-protocol` leaf instead of a runtime barrel. This keeps
+// agent-core policy code independent from runtime package dependencies.
 import {
   ToolAccessModeSchema,
   ToolClassSchema,

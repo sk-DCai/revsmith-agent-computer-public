@@ -13,7 +13,7 @@
 //     titleHash)` tuple.
 //
 // We do NOT call `flushProjectionQueue` here — that is a separate
-// concern owned by the host process (apps/agent-worker or
+// concern owned by the host process (apps/server-host or
 // apps/desktop/electron/agent-host). This module only enqueues.
 //
 // Out-of-scope (Phase 14):
@@ -29,7 +29,7 @@ import type {
   ProjectionItemKind,
   ProjectionQueueItem,
   ProjectionQueuePort,
-} from "@revsmith/agent-harness";
+} from "../projection/projection-queue-port.js";
 import { z } from "zod";
 import { err, ok, type Result } from "../shared/result.js";
 import type { ProjectionError } from "../projection/projection-error.js";
@@ -39,7 +39,7 @@ import {
   type ProjectionContext,
 } from "../projection/projection-writer-port.js";
 import { fnv1a32 } from "../shared/fnv1a32.js";
-import { extractHarnessQueueError } from "../shared/harness-error.js";
+import { extractProjectionQueueError } from "../shared/projection-queue-error.js";
 import {
   PromotedTaskDraftSchema,
   type PromotedTaskDraft,
@@ -194,10 +194,8 @@ export async function handlePromotionRequest(
   const item: ProjectionQueueItem = {
     itemId,
     itemKind: TASK_OR_PROJECT_KIND,
-    // The harness brands `agentRunId` as `string & $brand<"AgentRunId">`.
-    // agent-core does not export the brand; the in-memory queue's
-    // enqueue re-parses via `AgentRunIdSchema`, so the runtime string is
-    // validated either way. Cast through the queue item shape.
+    // The protocol brands `agentRunId`; queue implementations re-parse through
+    // `AgentRunIdSchema`, so the runtime string is validated either way.
     agentRunId: options.context.agentRunId as ProjectionQueueItem["agentRunId"],
     seq,
     idempotencyKey,
@@ -208,7 +206,7 @@ export async function handlePromotionRequest(
   const enqueueResult = await options.queue.enqueue(item);
   if (enqueueResult.isErr()) {
     return err(
-      extractHarnessQueueError(
+      extractProjectionQueueError(
         enqueueResult.error,
         "queue rejected promotion item",
       ),

@@ -6,10 +6,10 @@
 // live in `apps/web/src/workflows/_lib/liveUiProjection.ts` and was driven by
 // the WEB chat-stream route teeing the worker `Run.readable`. It is
 // runtime-neutral — it only consumes AI-SDK stream primitives — so it now lives
-// here in `@revsmith/agent-harness` where both the worker (`apps/agent-worker`)
-// and the (soon-to-be-deleted) web route can import it. The worker drives this
-// over its own UI-message stream and flushes finalized messages to Convex; the
-// behavior + flush contract is unchanged from the web path.
+// here in `@revsmith/agent-harness` where desktop and server hosts can import
+// it. Hosts drive this over their own UI-message streams and flush finalized
+// messages to Convex; the behavior + flush contract is unchanged from the web
+// path.
 
 import {
   isDataUIPart,

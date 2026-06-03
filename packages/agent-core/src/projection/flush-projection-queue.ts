@@ -1,16 +1,16 @@
 // Phase 08 Chunk 5: projection-queue → Convex flusher.
 //
-// `flushProjectionQueue` pulls one batch from a harness `ProjectionQueuePort`,
+// `flushProjectionQueue` pulls one batch from a core-owned `ProjectionQueuePort`,
 // dispatches each item to the matching `ConvexProjectionWriter` method, and
 // applies a bounded exponential-backoff retry on `transient` errors only.
 // Validation / permission / not_found / internal errors are TERMINAL — they
 // count toward `failed` but do not loop.
 //
 // Design notes:
-//   - Per `projection-queue-contract.md`, the underlying harness queue is the
-//     durable ledger of pending writes. We never delete items from the queue
-//     directly — we hand the batch to the queue's `flush(handler)` and the
-//     queue removes them on handler success. If ANY item in the batch fails
+//   - Per `projection-queue-contract.md`, the underlying queue is the durable
+//     ledger of pending writes. We never delete items from the queue directly —
+//     we hand the batch to the queue's `flush(handler)` and the queue removes
+//     them on handler success. If ANY item in the batch fails
 //     terminally, the handler still returns ok (so the batch is removed) but
 //     our return value's `failed` count reflects the terminal failures. The
 //     event log retains the source event; the projection queue retries are
@@ -18,13 +18,15 @@
 //   - Idempotency: each writer call carries the `(agentRunId, seq, kind)`
 //     dedup key. Repeated flushes of the same logical event are safe.
 
+import {
+  AgentRunEventSchema,
+  type AgentRunEvent,
+} from "@revsmith/capability-protocol";
 import type {
-  HarnessError,
-  ProjectionFlushHandler,
   ProjectionQueueItem,
   ProjectionQueuePort,
-} from "@revsmith/agent-harness";
-import { AgentRunEventSchema, type AgentRunEvent } from "@revsmith/agent-harness";
+  ProjectionQueueResult,
+} from "./projection-queue-port.js";
 import { ArtifactDraftSchema } from "../artifact-promotion/artifact-draft.js";
 import { err, ok, type Result } from "../shared/result.js";
 import { PromotedTaskDraftSchema } from "../task-promotion/promoted-task-draft.js";
@@ -83,41 +85,29 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Minimal shim of a neverthrow `Ok<void, HarnessError>` for use as the handler
-// return value. The in-memory and SQLite-backed harness queues only call
-// `.isErr()` on the handler result; we provide both `isOk` and `isErr` so the
-// shim survives a future refactor of the queue. Cast via `unknown` because
-// neverthrow is not a direct dep of agent-core (DP-08-k forbids adding it),
-// and the structural type cannot match neverthrow's class-private branding.
-const HARNESS_HANDLER_OK = (() => {
-  const sentinel = {
-    value: undefined,
-    isOk(): boolean {
-      return true;
-    },
-    isErr(): boolean {
-      return false;
-    },
-  };
-  return sentinel as unknown as Awaited<ReturnType<ProjectionFlushHandler>>;
-})();
+const PROJECTION_QUEUE_HANDLER_OK: ProjectionQueueResult<void, unknown> = {
+  value: undefined,
+  isOk(): boolean {
+    return true;
+  },
+  isErr(): boolean {
+    return false;
+  },
+};
 
-const HARNESS_HANDLER_FAILED = (() => {
-  const sentinel = {
-    error: {
-      kind: "validation_error",
-      path: ["projection_queue"],
-      message: "projection batch contains failed or unprocessed items",
-    } satisfies HarnessError,
-    isOk(): boolean {
-      return false;
-    },
-    isErr(): boolean {
-      return true;
-    },
-  };
-  return sentinel as unknown as Awaited<ReturnType<ProjectionFlushHandler>>;
-})();
+const PROJECTION_QUEUE_HANDLER_FAILED: ProjectionQueueResult<void, unknown> = {
+  error: {
+    kind: "validation_error",
+    path: ["projection_queue"],
+    message: "projection batch contains failed or unprocessed items",
+  },
+  isOk(): boolean {
+    return false;
+  },
+  isErr(): boolean {
+    return true;
+  },
+};
 
 function backoffDelay(
   attempt: number,
@@ -380,18 +370,18 @@ export async function flushProjectionQueue(
         }
       }
       // Return an error if any item failed or if abort left part of the batch
-      // unprocessed. The harness queue keeps the entire batch on handler
+      // unprocessed. The queue keeps the entire batch on handler
       // failure; already-written items are safe to retry because every writer
       // call carries the item idempotency key.
-      return batchRejected ? HARNESS_HANDLER_FAILED : HARNESS_HANDLER_OK;
+      return batchRejected
+        ? PROJECTION_QUEUE_HANDLER_FAILED
+        : PROJECTION_QUEUE_HANDLER_OK;
     },
     { maxBatch: options.maxBatch },
   );
 
   if (handlerResult.isErr()) {
-    const harnessErr = (handlerResult as unknown as { error: HarnessError })
-      .error;
-    return err(toProjectionError(harnessErr));
+    return err(toProjectionError(handlerResult.error));
   }
   if (handlerResult.isOk() && batchRejected) {
     return ok({ flushed: 0, failed: Math.max(failed, 1) });

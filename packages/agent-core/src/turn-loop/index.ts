@@ -1,5 +1,5 @@
 // Public surface for the shared turn loop. Runtime wrappers in
-// `apps/agent-worker` and `apps/desktop/electron/agent-host` consume these
+// `apps/server-host` and `apps/desktop/electron/agent-host` consume these
 // symbols only.
 
 export {

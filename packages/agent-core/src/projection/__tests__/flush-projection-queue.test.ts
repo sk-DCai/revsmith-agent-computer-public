@@ -1,11 +1,9 @@
 import { AgentRunEventSchema } from "@revsmith/capability-protocol";
-import {
-  createInMemoryProjectionQueue,
-  type ProjectionQueueItem,
-} from "@revsmith/agent-harness";
 import { describe, expect, it, vi } from "vitest";
 import { err, ok, type Result } from "../../shared/result.js";
 import { flushProjectionQueue } from "../flush-projection-queue.js";
+import type { ProjectionQueueItem } from "../projection-queue-port.js";
+import { createTestProjectionQueue } from "./projection-queue-test-helper.js";
 import type { ProjectionError } from "../projection-error.js";
 import type {
   ConvexProjectionWriter,
@@ -89,7 +87,7 @@ function queueItem(
 
 describe("flushProjectionQueue", () => {
   it("dispatches each queue item to the matching writer family and counts flushed", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, runStartedEvent));
     await queue.enqueue(queueItem("audit_event", 2, runStartedEvent));
     await queue.enqueue(queueItem("message_timeline", 3, messageCreatedEvent));
@@ -124,7 +122,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("retries transient errors up to maxAttempts then marks failed", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, runStartedEvent));
 
     let calls = 0;
@@ -157,7 +155,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("does NOT retry validation / permission_denied / not_found / internal", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, runStartedEvent));
 
     const writeTaskOrProject = vi.fn(async () =>
@@ -181,7 +179,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("classifies a thrown error via toProjectionError and does not retry by default", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, runStartedEvent));
 
     const writeTaskOrProject = vi.fn(async () => {
@@ -203,7 +201,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("stops processing further items when abortSignal fires mid-batch", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, runStartedEvent));
     await queue.enqueue(queueItem("task_or_project", 2, runStartedEvent));
 
@@ -236,7 +234,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("rejects an invalid retry policy", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     const result = await flushProjectionQueue({
       queue,
       writer: noopWriter(),
@@ -249,7 +247,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("treats an item with a non-AgentRunEvent payload as a validation failure", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(queueItem("task_or_project", 1, { not: "an-event" }));
 
     const result = await flushProjectionQueue({
@@ -266,7 +264,7 @@ describe("flushProjectionQueue", () => {
   });
 
   it("flushes direct delivery_outbox payloads produced by channel routing", async () => {
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(
       queueItem("delivery_outbox", 1, {
         orgId: "org-1",
@@ -312,7 +310,7 @@ describe("flushProjectionQueue", () => {
     // context — the desktop flushes with a sentinel context). Assert it routes
     // to `writeApprovalOrInterrupt` carrying the row-local fields, independent
     // of the provided `context`.
-    const queue = createInMemoryProjectionQueue();
+    const queue = createTestProjectionQueue();
     await queue.enqueue(
       queueItem("approval_or_interrupt", 1, {
         eventType: "approval.requested",

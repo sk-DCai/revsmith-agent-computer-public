@@ -15,6 +15,7 @@
 
 export {
   type HostCanonicalStore,
+  type HostCodexRuntimeAdapterConfig,
   type HostHotStore,
   type HostLease,
   type HostLeaseLostError,
@@ -31,6 +32,17 @@ export {
   createFullStreamNormalizer,
   type FullStreamNormalizer,
 } from "./stream/full-stream-normalizer.js";
+
+export {
+  type CodexAppServerSeam,
+  CodexApprovalBroker,
+  type CodexApprovalPersistencePort,
+  buildCodexAppServerSettings,
+  createCodexAppServerProvider,
+  createCodexApprovalServerRequests,
+  createCodexFullStreamNormalizer,
+  type CodexFullStreamNormalizer,
+} from "./runtime/codex/index.js";
 
 export {
   STEP_PART_PREVIEW_MAX_LEN,

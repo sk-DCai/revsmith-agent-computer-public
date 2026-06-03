@@ -2,9 +2,9 @@
 //
 // Agent-core does NOT import `@ai-sdk/*` (DP-08-b). The concrete invoker that
 // imports `@ai-sdk/anthropic`, `@ai-sdk/openai`, `@ai-sdk/google`, etc. lives
-// outside this package (apps/agent-worker or apps/web during transition).
+// outside this package (apps/server-host or apps/desktop host wiring).
 //
-// Phase 14 or apps/agent-worker: implement concrete invoker that imports
+// Host wiring implements the concrete invoker that imports
 // `@ai-sdk/*`.
 //
 // This port is intentionally typed but not implemented here. Tests substitute
