@@ -372,3 +372,43 @@ export type {
   AgentRunEventSource,
   AgentRunEventType,
 } from "./run-event.js";
+
+// === W2-B2 (Package Boundary Review, WAVE-0 step 2) =========================
+// Pure compile-time type contracts + pure-zod type-schemas re-homed DOWN from
+// `@revsmith/agent-harness` so agent-core consumes the CONTRACTS from the
+// zod-only leaf instead of through the harness bare barrel. The RUNTIME
+// MECHANICS stay in the harness (a tool's `summarizeResult`, `assembleContext`,
+// `spawnSubagent`/`createSubagentRunner`); each harness source file re-exports
+// the symbols below so harness-internal importers and the harness barrel stay
+// byte-stable.
+
+// `ToolResultEvidenceSummary` + supporting aliases (pure TS types) re-homed
+// from `tools/tool-contract.ts`. The `ToolResultSummarizer` function type and
+// `TOOL_RESULT_SUMMARIZER_PROPERTY` symbol stay in the harness.
+export type {
+  ToolEvidenceEntityMention,
+  ToolEvidenceEntityTypeHint,
+  ToolEvidenceSummaryKind,
+  ToolResultEvidenceSummary,
+} from "./tool-evidence.js";
+
+// `AssembleContextHooks` (pure TS interface) re-homed from
+// `context/assemble-context.ts`. The `assembleContext` mechanics + its zod
+// input/result schemas (neverthrow + `HarnessError` coupled) stay in the harness.
+export type {
+  AssembleContextHooks,
+} from "./context-hooks.js";
+
+// Subagent contract type-schemas (pure zod) re-homed from
+// `subagents/subagent-types.ts`. `spawnSubagent` / `createSubagentRunner` /
+// `buildIsolatedContext` mechanics stay in the harness.
+export {
+  SubagentResultSchema,
+  SubagentRunIdSchema,
+  SubagentSpawnInputSchema,
+} from "./subagent-contract.js";
+export type {
+  SubagentResult,
+  SubagentRunId,
+  SubagentSpawnInput,
+} from "./subagent-contract.js";

@@ -19,6 +19,7 @@ import {
   ToolAccessModeSchema,
   type ToolClass,
   ToolClassSchema,
+  type ToolResultEvidenceSummary,
 } from "@revsmith/capability-protocol";
 
 export const ToolRuntimeLocationSchema = z.enum([
@@ -61,40 +62,20 @@ export const ToolResultPolicySchema = z.object({
 
 export type ToolResultPolicy = z.infer<typeof ToolResultPolicySchema>;
 
-export type ToolEvidenceSummaryKind =
-  | "message"
-  | "tool_trace"
-  | "file_event"
-  | "artifact"
-  | "command_run"
-  | "saas_object";
-
-export type ToolEvidenceEntityTypeHint =
-  | "customer"
-  | "person"
-  | "deal"
-  | "product"
-  | "campaign"
-  | "document"
-  | "channel"
-  | "app"
-  | "concept"
-  | "file";
-
-export interface ToolEvidenceEntityMention {
-  readonly text: string;
-  readonly typeHint?: ToolEvidenceEntityTypeHint;
-}
-
-export interface ToolResultEvidenceSummary {
-  readonly title: string;
-  readonly text: string;
-  readonly kind?: ToolEvidenceSummaryKind;
-  readonly paths?: readonly string[];
-  readonly apps?: readonly string[];
-  readonly externalIds?: readonly string[];
-  readonly entityMentions?: readonly ToolEvidenceEntityMention[];
-}
+// The tool-result evidence-summary contract (`ToolResultEvidenceSummary` +
+// `ToolEvidenceSummaryKind` / `ToolEvidenceEntityTypeHint` /
+// `ToolEvidenceEntityMention`) is now DEFINED in the zod-only
+// `@revsmith/capability-protocol` leaf (`tool-evidence.ts`, W2-B2 boundary
+// move) so agent-core's memory evidence-capture consumes the contract from the
+// leaf instead of through the harness bare barrel. Re-exported here — together
+// with the runtime `ToolResultSummarizer` below — so existing harness-internal
+// importers and the harness barrel keep their import paths unchanged.
+export type {
+  ToolEvidenceEntityMention,
+  ToolEvidenceEntityTypeHint,
+  ToolEvidenceSummaryKind,
+  ToolResultEvidenceSummary,
+} from "@revsmith/capability-protocol";
 
 export type ToolResultSummarizer<TInput = unknown, TOutput = unknown> = (
   input: TInput,

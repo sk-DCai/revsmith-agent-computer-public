@@ -27,9 +27,11 @@ import { err, ok } from "neverthrow";
 import { z } from "zod";
 import {
   type SubagentResult,
-  type SubagentRunner,
-  type SubagentSpawnInput,
   SubagentRunIdSchema,
+  type SubagentSpawnInput,
+} from "@revsmith/capability-protocol";
+import {
+  type SubagentRunner,
   spawnSubagent,
 } from "@revsmith/agent-harness/convex-runtime";
 import { runAgentTurn } from "./run-agent-turn.js";

@@ -30,10 +30,10 @@
 // ports.
 
 import type { ModelMessage, ToolSet, UserContent, UIMessage } from "ai";
+import { type ToolResultEvidenceSummary } from "@revsmith/capability-protocol";
 import {
   assembleContext,
   getToolResultSummarizer,
-  type ToolResultEvidenceSummary,
 } from "@revsmith/agent-harness/convex-runtime";
 import { z } from "zod";
 import { buildRuntimeIdentityContext } from "../employees/identity-context.js";

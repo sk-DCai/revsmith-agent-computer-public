@@ -19,7 +19,7 @@
 // runtime wrapper so callers cannot smuggle in extra fields.
 
 import type { ModelMessage, ToolSet, UIMessage } from "ai";
-import type { AssembleContextHooks } from "@revsmith/agent-harness/convex-runtime";
+import type { AssembleContextHooks } from "@revsmith/capability-protocol";
 import { z } from "zod";
 import type { Result } from "../shared/result.js";
 import type { ConvexProjectionWriter } from "../projection/projection-writer-port.js";

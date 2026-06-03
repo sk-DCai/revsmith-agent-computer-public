@@ -1,5 +1,5 @@
 import { stripSecrets } from "@revsmith/shared/memory-text";
-import type { ToolResultEvidenceSummary } from "@revsmith/agent-harness/convex-runtime";
+import type { ToolResultEvidenceSummary } from "@revsmith/capability-protocol";
 import { err, ok, type Result } from "../shared/result.js";
 
 const TITLE_MAX_LENGTH = 240;

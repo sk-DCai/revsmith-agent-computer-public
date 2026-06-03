@@ -24,8 +24,8 @@
 // understands `ModelMessage` tool pairing).
 
 import type { ModelMessage } from "ai";
+import { type AssembleContextHooks } from "@revsmith/capability-protocol";
 import {
-  type AssembleContextHooks,
   createThresholdPolicy,
   estimateTokens,
   type CompactionThresholdPolicy,

@@ -12,10 +12,19 @@
 // structural helper that does peek at message shape and it is a separate
 // module with its own typed `HarnessMessage` interface.
 
+import { type AssembleContextHooks } from "@revsmith/capability-protocol";
 import { type Result, err, ok } from "neverthrow";
 import { z } from "zod";
 import type { HarnessError } from "../runtime/errors.js";
 import { AgentRunIdSchema } from "../runtime/run-config.js";
+
+// The `AssembleContextHooks` interface is now DEFINED in the zod-only
+// `@revsmith/capability-protocol` leaf (`context-hooks.ts`, W2-B2 boundary
+// move) so agent-core's turn-loop consumes the hook ports from the leaf instead
+// of through the harness bare barrel. Re-exported here so existing
+// harness-internal importers and the harness barrel keep their import paths.
+// The `assembleContext` MECHANICS + its zod input/result schemas stay below.
+export type { AssembleContextHooks };
 
 export const AssembleContextInputSchema = z.object({
   agentRunId: AgentRunIdSchema,
@@ -43,34 +52,6 @@ export type AssembleContextResult = Omit<
 > & {
   readonly messages: ReadonlyArray<unknown>;
 };
-
-export interface AssembleContextHooks {
-  readonly compactMessages?: (
-    messages: ReadonlyArray<unknown>,
-    limits: { readonly maxBytes?: number; readonly maxMessages?: number },
-  ) => ReadonlyArray<unknown>;
-  readonly truncateToolArgs?: (
-    messages: ReadonlyArray<unknown>,
-  ) => ReadonlyArray<unknown>;
-  // `summarizeHistory` and `offloadHistory` are declared here so Phase 10
-  // can wire the compaction pipeline without changing the public boundary.
-  // Phase 10 Chunk 5 activates these hooks inside `assembleContext`.
-  readonly summarizeHistory?: (
-    messages: ReadonlyArray<unknown>,
-  ) => Promise<{
-    summary: string;
-    offloadedPath: string;
-    offloadedMessageCount: number;
-    offloadedByteCount: number;
-  }>;
-  readonly offloadHistory?: (
-    messages: ReadonlyArray<unknown>,
-  ) => Promise<{
-    offloadedPath: string;
-    offloadedMessageCount: number;
-    offloadedByteCount: number;
-  }>;
-}
 
 function normalizePath(
   path: ReadonlyArray<PropertyKey>,
