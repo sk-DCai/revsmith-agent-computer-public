@@ -1,10 +1,10 @@
 // Codex app-server runtime adapter (Wave 3 Lane C3, stream half).
 //
-// Public surface for the Codex adapter. C4 adds the approval half on top of
-// this branch and plugs its `serverRequests` handler through
+// Public surface for the Codex adapter. C4 (approval half) adds the blocking
+// `serverRequests` approval handler + the durable approval broker on top of
+// C3's stream-half scaffold. The handler is plugged through
 // `CodexAppServerSeam.serverRequests` into `buildCodexAppServerSettings` /
-// `createCodexAppServerProvider` — no change to this barrel's exports needed
-// for the seam (C4 may add an approval-handler export here later).
+// `createCodexAppServerProvider`.
 
 export {
   CODEX_APP_SERVER_BASELINE,
@@ -13,6 +13,27 @@ export {
   buildCodexAppServerSettings,
   createCodexAppServerProvider,
 } from "./codex-app-server-config.js";
+export {
+  CodexApprovalBroker,
+  type CodexApprovalBrokerClock,
+  type CodexApprovalBrokerState,
+  type CodexApprovalDecision,
+  type CodexApprovalOutcome,
+  CodexApprovalWaitError,
+  type CodexApprovalWaitErrorReason,
+  type WaitForDecisionOptions,
+} from "./codex-approval-broker.js";
+export {
+  type CodexApprovalCorrelation,
+  type CodexApprovalCreateArgs,
+  type CodexApprovalHandlerOptions,
+  type CodexApprovalKind,
+  type CodexApprovalPersistencePort,
+  type CodexApprovalResolveArgs,
+  createCodexApprovalServerRequests,
+  type SweepOrphanedApprovalsResult,
+  sweepOrphanedApprovalsOnBoot,
+} from "./codex-approval-handler.js";
 export {
   type CodexFinishCorrelation,
   extractCodexFinishCorrelation,
