@@ -48,6 +48,21 @@ export {
   type WorkflowEntrypointContext,
 } from "./runtime/workflow-entrypoint.js";
 
+// Codex app-server adapter (Wave 3 Lane C3, stream half). C4 adds the approval
+// half on top of this and may extend this block.
+export {
+  CODEX_APP_SERVER_BASELINE,
+  CODEX_APP_SERVER_PROVIDER_KEY,
+  type CodexAppServerSeam,
+  buildCodexAppServerSettings,
+  type CodexFinishCorrelation,
+  type CodexFullStreamNormalizer,
+  createCodexAppServerProvider,
+  createCodexFullStreamNormalizer,
+  extractCodexFinishCorrelation,
+  extractCodexItemId,
+} from "./runtime/codex/index.js";
+
 // Events
 export {
   type AppendRunEventInput,
