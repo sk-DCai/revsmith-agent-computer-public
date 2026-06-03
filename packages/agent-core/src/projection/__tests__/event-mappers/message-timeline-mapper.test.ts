@@ -1,4 +1,4 @@
-import { AgentRunEventSchema } from "@revsmith/agent-harness";
+import { AgentRunEventSchema } from "@revsmith/capability-protocol";
 import { describe, expect, it } from "vitest";
 import { mapMessageTimelineEvent } from "../../event-mappers/message-timeline-mapper.js";
 import type { ProjectionContext } from "../../projection-writer-port.js";

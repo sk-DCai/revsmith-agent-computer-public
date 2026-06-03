@@ -294,3 +294,81 @@ export type {
   ProjectionItemKind,
   ProjectionQueueItem,
 } from "./projection-family.js";
+
+// W1b-L5 (Package Boundary Review, WAVE-0 step 1) — the `AgentRunEvent` run /
+// timeline event union (envelope + payload group + `{ type, payload }` data
+// union + type-tag enum) re-homed DOWN from `@revsmith/agent-harness`
+// (`events/event-types.ts` + `events/event-envelope.ts`) so agent-core's
+// projection event-mappers consume it from the zod-only leaf instead of the
+// harness bare barrel. The `error` field is typed by the neutral, harness-free
+// `RunErrorSchema` (see `run-error.ts`), which broke the previous
+// `event-types.ts -> HarnessErrorSchema` dependency. The harness re-exports
+// every symbol below so harness-internal importers are unaffected.
+export {
+  CancelReasonSchema,
+} from "./cancellation.js";
+export type {
+  CancelReason,
+} from "./cancellation.js";
+
+export {
+  AgentRunConfigSchema,
+  AgentThreadIdSchema,
+  WorkflowRunIdSchema,
+} from "./run-config.js";
+export type {
+  AgentRunActor,
+  AgentRunConfig,
+  AgentRunModelMetadata,
+  AgentRuntimeLocation,
+  AgentThreadId,
+  WorkflowRunId,
+} from "./run-config.js";
+
+export {
+  RunErrorSchema,
+} from "./run-error.js";
+export type {
+  RunError,
+} from "./run-error.js";
+
+export {
+  AgentRunEventDataSchema,
+  AgentRunEventSchema,
+  AgentRunEventSourceSchema,
+  AgentRunEventTypeSchema,
+  ApprovalRequestedPayloadSchema,
+  ApprovalResolvedPayloadSchema,
+  ArtifactCompletedPayloadSchema,
+  ArtifactCreatedPayloadSchema,
+  ArtifactUpdatedPayloadSchema,
+  InterruptCreatedPayloadSchema,
+  InterruptResumedPayloadSchema,
+  MessageCreatedPayloadSchema,
+  MessageUpdatedPayloadSchema,
+  ModelChunkPayloadSchema,
+  ModelCompletedPayloadSchema,
+  ModelStartedPayloadSchema,
+  ProjectionEnqueuedPayloadSchema,
+  ProjectionFailedPayloadSchema,
+  ProjectionFlushedPayloadSchema,
+  ResultRefCreatedPayloadSchema,
+  ResultRefPromotedPayloadSchema,
+  RunCancelledPayloadSchema,
+  RunCompletedPayloadSchema,
+  RunFailedPayloadSchema,
+  RunStartedPayloadSchema,
+  SubagentFinishedPayloadSchema,
+  SubagentStartedPayloadSchema,
+  TodosUpdatedPayloadSchema,
+  ToolCompletedPayloadSchema,
+  ToolFailedPayloadSchema,
+  ToolOutputPayloadSchema,
+  ToolStartedPayloadSchema,
+} from "./run-event.js";
+export type {
+  AgentRunEvent,
+  AgentRunEventData,
+  AgentRunEventSource,
+  AgentRunEventType,
+} from "./run-event.js";

@@ -1,14 +1,16 @@
-import { z } from "zod";
+// `CancelReasonSchema` / `CancelReason` are now canonically declared in the
+// zod-only `@revsmith/capability-protocol` leaf (W1b-L5 boundary move) so the
+// `AgentRunEvent` `run.cancelled` payload can reference them without dragging
+// the harness barrel. Re-exported here so the harness importers of
+// `runtime/cancellation.js` keep their existing paths. The `CancellationToken`
+// interface + `createCancellationToken` runtime factory stay here (runtime
+// concern, not a zod value).
+import type { CancelReason } from "@revsmith/capability-protocol";
 
-export const CancelReasonSchema = z.enum([
-  "user_aborted",
-  "timeout",
-  "shutdown",
-  "tool_error",
-  "external",
-]);
-
-export type CancelReason = z.infer<typeof CancelReasonSchema>;
+export {
+  type CancelReason,
+  CancelReasonSchema,
+} from "@revsmith/capability-protocol";
 
 export interface CancellationToken {
   readonly signal: AbortSignal;

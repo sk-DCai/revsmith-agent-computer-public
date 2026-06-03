@@ -32,7 +32,7 @@
 //     via `redactToolArgsForDisplay`. We pass `summary` (bounded to 2000
 //     chars) through as the audit-friendly description.
 
-import type { AgentRunEvent } from "@revsmith/agent-harness";
+import type { AgentRunEvent } from "@revsmith/capability-protocol";
 import type { ProjectionContext } from "../projection-writer-port.js";
 import {
   type ApprovalOrInterruptInput,

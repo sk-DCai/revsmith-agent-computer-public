@@ -26,7 +26,7 @@
 //     creates the result-ref in Convex (Phase 13 storage) will need to
 //     bypass this projector and call Convex directly.
 
-import type { AgentRunEvent } from "@revsmith/agent-harness";
+import type { AgentRunEvent } from "@revsmith/capability-protocol";
 import type { ProjectionContext } from "../projection-writer-port.js";
 import {
   type ResultRefMetadataInput,

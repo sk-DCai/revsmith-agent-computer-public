@@ -17,7 +17,7 @@
 //     from another path; it returns `null` to keep the queue moving until
 //     a body-bearing event family exists.
 
-import type { AgentRunEvent } from "@revsmith/agent-harness";
+import type { AgentRunEvent } from "@revsmith/capability-protocol";
 import type { ProjectionContext } from "../projection-writer-port.js";
 import {
   type MessageTimelineInput,

@@ -24,7 +24,7 @@
 //     never received pointer fields via another path — the projector
 //     classifies that as a `validation` error and does not retry.
 
-import type { AgentRunEvent } from "@revsmith/agent-harness";
+import type { AgentRunEvent } from "@revsmith/capability-protocol";
 import type { ProjectionContext } from "../projection-writer-port.js";
 import {
   type ArtifactMetadataInput,

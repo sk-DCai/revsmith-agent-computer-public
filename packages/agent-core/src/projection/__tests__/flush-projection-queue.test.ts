@@ -1,5 +1,5 @@
+import { AgentRunEventSchema } from "@revsmith/capability-protocol";
 import {
-  AgentRunEventSchema,
   createInMemoryProjectionQueue,
   type ProjectionQueueItem,
 } from "@revsmith/agent-harness";

@@ -1,4 +1,4 @@
-import { AgentRunEventSchema } from "@revsmith/agent-harness";
+import { AgentRunEventSchema } from "@revsmith/capability-protocol";
 import { describe, expect, it } from "vitest";
 import { mapArtifactMetadataEvent } from "../../event-mappers/artifact-metadata-mapper.js";
 import type { ProjectionContext } from "../../projection-writer-port.js";
