@@ -11,6 +11,15 @@
 import { type Result, err, ok } from "neverthrow";
 import { z } from "zod";
 import type { HarnessError } from "../runtime/errors.js";
+// P6 promotion-class enums re-homed to the zod-only `capability-protocol` leaf
+// (W1-L3 boundary move). Re-exported below so harness-internal importers and the
+// harness barrel keep their existing import paths unchanged.
+import {
+  type ToolAccessMode,
+  ToolAccessModeSchema,
+  type ToolClass,
+  ToolClassSchema,
+} from "@revsmith/capability-protocol";
 
 export const ToolRuntimeLocationSchema = z.enum([
   "workflow_step",
@@ -23,33 +32,17 @@ export const ToolRuntimeLocationSchema = z.enum([
 
 export type ToolRuntimeLocation = z.infer<typeof ToolRuntimeLocationSchema>;
 
-// P6 (signal-driven task promotion): the promotion class of a tool. The
-// runtime promotes a candidate task on the FIRST tool call whose `toolClass`
-// is `external` or `workspace` (read OR write — see memory-and-tasks.md
-// "The read-only decision (LOCKED)"). `local_compute` is NEVER itself a
-// promotion signal. This classification lives in the REGISTRY (set at
-// descriptor construction in `packages/capabilities`), not at the call site —
-// promotion must not reintroduce agent-style judgement on the hot path.
-//
-//   external      — a SaaS / remote surface (Composio, MCP).
-//   workspace     — the user's workspace (file tools, shell, anything that
-//                   touches the granted local workspace).
-//   local_compute — pure in-process compute with no external/workspace reach
-//                   (calculator-style, result-ref read-back, context compaction,
-//                   meta tool_search/tool_load).
-export const ToolClassSchema = z.enum(["external", "workspace", "local_compute"]);
-
-export type ToolClass = z.infer<typeof ToolClassSchema>;
-
-// P6: read vs write. Informed by the existing Convex `toolLabel`
-// (`read | write_edit | destructive`): `read` maps to `read`; both
-// `write_edit` and `destructive` map to `write`. We do NOT invent a second
-// risk axis — `accessMode` is purely the read/write bit the promotion
-// `promotionMetadata` records. Read and write both promote when the class is
-// external/workspace.
-export const ToolAccessModeSchema = z.enum(["read", "write"]);
-
-export type ToolAccessMode = z.infer<typeof ToolAccessModeSchema>;
+// P6 (signal-driven task promotion) promotion-class + access-mode enums.
+// DEFINITIONS now live in `@revsmith/capability-protocol`
+// (`tool-classification.ts`); re-exported here so existing harness-internal
+// importers and the harness barrel keep their import paths. See that module for
+// the full P6 promotion-class semantics.
+export {
+  type ToolAccessMode,
+  ToolAccessModeSchema,
+  type ToolClass,
+  ToolClassSchema,
+};
 
 export const ToolDisplayMetadataSchema = z.object({
   title: z.string().min(1).max(120),

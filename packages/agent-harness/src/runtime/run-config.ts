@@ -1,7 +1,15 @@
 import { z } from "zod";
+// `AgentRunIdSchema` is now canonically declared in the zod-only
+// `@revsmith/capability-protocol` leaf (W1-L3 boundary move) so the branded
+// run-id type and the projection-family schemas that reference it share a
+// single brand identity. Re-exported here so the ~30 harness importers of
+// `run-config.js` (and the harness barrel) keep their existing paths.
+import { AgentRunIdSchema } from "@revsmith/capability-protocol";
 
-export const AgentRunIdSchema = z.string().min(1).brand<"AgentRunId">();
-export type AgentRunId = z.infer<typeof AgentRunIdSchema>;
+export {
+  type AgentRunId,
+  AgentRunIdSchema,
+} from "@revsmith/capability-protocol";
 
 export const AgentThreadIdSchema = z.string().min(1).brand<"AgentThreadId">();
 export type AgentThreadId = z.infer<typeof AgentThreadIdSchema>;

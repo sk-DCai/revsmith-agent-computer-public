@@ -269,3 +269,28 @@ export type {
   MutableDeltaPage,
   MessageInsertPage,
 } from "./sync-delta.js";
+
+// W1-L3 (Package Boundary Review, WAVE-0 step 1) — pure zod promotion-class +
+// projection-family schemas re-homed DOWN from `@revsmith/agent-harness` to
+// kill the bare-barrel VALUE edge (agent-core no longer pulls these through the
+// harness barrel that drags `better-sqlite3`/`@workflow/ai`). The harness
+// re-exports them so harness-internal importers are unaffected.
+export {
+  ToolClassSchema,
+  ToolAccessModeSchema,
+} from "./tool-classification.js";
+export type {
+  ToolClass,
+  ToolAccessMode,
+} from "./tool-classification.js";
+
+export {
+  AgentRunIdSchema,
+  ProjectionItemKindSchema,
+  ProjectionQueueItemSchema,
+} from "./projection-family.js";
+export type {
+  AgentRunId,
+  ProjectionItemKind,
+  ProjectionQueueItem,
+} from "./projection-family.js";

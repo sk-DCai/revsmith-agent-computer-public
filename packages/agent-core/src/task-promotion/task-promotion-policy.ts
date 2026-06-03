@@ -24,10 +24,14 @@
 // durable Convex row vocabulary.
 
 import { z } from "zod";
+// W1-L3 boundary move: pull the promotion-class enums from the zod-only
+// `capability-protocol` leaf instead of the bare `@revsmith/agent-harness`
+// barrel (which drags `better-sqlite3`/`@workflow/ai`). This severs the
+// bare-barrel VALUE edge from agent-core.
 import {
   ToolAccessModeSchema,
   ToolClassSchema,
-} from "@revsmith/agent-harness";
+} from "@revsmith/capability-protocol";
 import { createSignalDrivenPromotionPolicy } from "./policies/signal-driven.js";
 import type { PromotedTaskDraft } from "./promoted-task-draft.js";
 

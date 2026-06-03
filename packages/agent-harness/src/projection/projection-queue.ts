@@ -6,38 +6,25 @@
 // Phase 08 `packages/agent-core/src/projection`.
 
 import { type Result, err, ok } from "neverthrow";
-import { z } from "zod";
+// P5 projection-family VALUE schemas now live in the zod-only
+// `@revsmith/capability-protocol` leaf (W1-L3 boundary move). Re-exported below
+// so existing harness-internal importers and the harness barrel keep their
+// paths. The `ProjectionQueuePort` interface + in-memory FIFO stay HERE because
+// they drag `neverthrow` + `HarnessError`, which must not pollute the leaf.
+import {
+  type ProjectionItemKind,
+  ProjectionItemKindSchema,
+  type ProjectionQueueItem,
+  ProjectionQueueItemSchema,
+} from "@revsmith/capability-protocol";
 import type { HarnessError } from "../runtime/errors.js";
-import { AgentRunIdSchema } from "../runtime/run-config.js";
 
-export const ProjectionItemKindSchema = z.enum([
-  "message_timeline",
-  "approval_or_interrupt",
-  "artifact_metadata",
-  "result_ref_metadata",
-  "task_or_project",
-  "audit_event",
-  "delivery_outbox",
-  // P5 — desktop-origin memory edits project SQLite-first → outbox → Convex
-  // (memory-and-tasks.md "Projection families": memory gets its OWN family — do
-  // NOT overload `task_or_project`). The Convex side assigns `rev` (the P3
-  // helper); the memory then syncs back down via the delta pull.
-  "memory_mutation",
-]);
-
-export type ProjectionItemKind = z.infer<typeof ProjectionItemKindSchema>;
-
-export const ProjectionQueueItemSchema = z.object({
-  itemId: z.string().min(1),
-  itemKind: ProjectionItemKindSchema,
-  agentRunId: AgentRunIdSchema,
-  seq: z.number().int().positive(),
-  idempotencyKey: z.string().min(1).optional(),
-  payload: z.unknown(),
-  enqueuedAt: z.string().datetime(),
-});
-
-export type ProjectionQueueItem = z.infer<typeof ProjectionQueueItemSchema>;
+export {
+  type ProjectionItemKind,
+  ProjectionItemKindSchema,
+  type ProjectionQueueItem,
+  ProjectionQueueItemSchema,
+};
 
 export interface ProjectionFlushOptions {
   readonly maxBatch?: number;
