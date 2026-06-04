@@ -91,9 +91,9 @@ export interface LocalStatePort {
   readonly replaySnapshots: ReplaySnapshotPort;
   readonly projectionQueue: ProjectionQueuePort;
   /**
-   * P1 (message-persistence rebuild): the local SQLite `messages` read model.
-   * The desktop renders the transcript from here (contract §3); the desktop run
-   * path writes finalized parts to it at part boundaries (§4).
+   * Local SQLite `messages` read model for hot/replay/debug state. Mounted chat
+   * renders finalized transcript rows from Convex; desktop execution still
+   * writes local finalized-part snapshots at part boundaries.
    */
   readonly messageStore: LocalMessageStore;
   /**

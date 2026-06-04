@@ -47,6 +47,12 @@ export const agentHostGetStatusResponseSchema = agentHostStatusSchema;
 export const desktopRuntimeConfigRequestSchema = z.undefined();
 
 export const desktopRuntimeConfigSchema = z.object({
+  appUrl: z.string().url().optional(),
+  appUrlSource: z.union([
+    z.literal("REVSMITH_APP_URL"),
+    z.literal("NEXT_PUBLIC_APP_URL"),
+    z.literal("unset"),
+  ]),
   convexUrl: z.string().min(1).optional(),
   convexUrlSource: z.union([
     z.literal("REVSMITH_DESKTOP_CONVEX_URL"),
@@ -291,9 +297,23 @@ export {
 } from "./projection-family.js";
 export type {
   AgentRunId,
+  ProjectionFlushHandler,
+  ProjectionFlushOptions,
+  ProjectionFlushResult,
   ProjectionItemKind,
+  ProjectionQueuePort,
+  ProjectionQueueOk,
+  ProjectionQueueErr,
   ProjectionQueueItem,
+  ProjectionQueueResult,
 } from "./projection-family.js";
+
+export {
+  SERVER_RUN_STREAM_PART_TOPIC,
+  ServerRunStreamSubscriptionTokenSchema,
+  serverRunStreamChannelName,
+  type ServerRunStreamSubscriptionToken,
+} from "./server-run-stream.js";
 
 // W1b-L5 (Package Boundary Review, WAVE-0 step 1) — the `AgentRunEvent` run /
 // timeline event union (envelope + payload group + `{ type, payload }` data

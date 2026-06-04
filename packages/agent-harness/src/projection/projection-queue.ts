@@ -1,4 +1,4 @@
-// Projection queue implementation + compatibility interface.
+// Projection queue implementation.
 //
 // Per DP-04-j (LOCKED) and docs/contracts/projection-queue-contract.md, Phase
 // 04 ships an append-only `enqueue(item)` + `flush(handler)` hook contract
@@ -6,56 +6,44 @@
 // Phase 08 `packages/agent-core/src/projection`.
 
 import { type Result, err, ok } from "neverthrow";
-// P5 projection-family VALUE schemas now live in the zod-only
+// P5 projection-family VALUE schemas now live in the protocol-only
 // `@revsmith/capability-protocol` leaf (W1-L3 boundary move). Re-exported below
 // so existing harness-internal importers and the harness barrel keep their
-// paths. Agent-core now owns the runtime-neutral port it consumes; the harness
-// keeps this neverthrow/HarnessError-flavored compatibility interface for its
-// local-state implementations and tests.
+// paths. The neutral queue port contract is also protocol-owned; harness exports
+// a HarnessError-specialized alias for its concrete local-state implementations.
 import {
+  type ProjectionFlushOptions,
+  type ProjectionFlushResult,
   type ProjectionItemKind,
   ProjectionItemKindSchema,
   type ProjectionQueueItem,
   ProjectionQueueItemSchema,
+  type ProjectionQueuePort as ProtocolProjectionQueuePort,
 } from "@revsmith/capability-protocol";
 import type { HarnessError } from "../runtime/errors.js";
+
+export type ProjectionFlushHandler =
+  (items: ReadonlyArray<ProjectionQueueItem>) => Promise<Result<void, HarnessError>>;
+export type ProjectionQueuePort = Omit<
+  ProtocolProjectionQueuePort<HarnessError>,
+  "enqueue" | "flush" | "deadCount"
+> & {
+  enqueue(item: ProjectionQueueItem): Promise<Result<void, HarnessError>>;
+  flush(
+    handler: ProjectionFlushHandler,
+    opts?: ProjectionFlushOptions,
+  ): Promise<Result<ProjectionFlushResult, HarnessError>>;
+  deadCount(): Promise<Result<number, HarnessError>>;
+};
 
 export {
   type ProjectionItemKind,
   ProjectionItemKindSchema,
   type ProjectionQueueItem,
   ProjectionQueueItemSchema,
+  type ProjectionFlushOptions,
+  type ProjectionFlushResult,
 };
-
-export interface ProjectionFlushOptions {
-  readonly maxBatch?: number;
-}
-
-export interface ProjectionFlushResult {
-  readonly flushed: number;
-  readonly failed: number;
-}
-
-export type ProjectionFlushHandler = (
-  items: ReadonlyArray<ProjectionQueueItem>,
-) => Promise<Result<void, HarnessError>>;
-
-export interface ProjectionQueuePort {
-  enqueue(item: ProjectionQueueItem): Promise<Result<void, HarnessError>>;
-  flush(
-    handler: ProjectionFlushHandler,
-    opts?: ProjectionFlushOptions,
-  ): Promise<Result<ProjectionFlushResult, HarnessError>>;
-  /**
-   * P5 (Projection-queue retention) — observability counter for corrupt /
-   * unflushable rows that `flush()` quarantined out of the hot FIFO into the
-   * dead-letter store. A persistently non-zero value means projection items are
-   * being permanently dropped from the live queue and need operator attention.
-   * The in-memory reference queue validates on enqueue and can never produce a
-   * corrupt row, so it always reports `0`.
-   */
-  deadCount(): Promise<Result<number, HarnessError>>;
-}
 
 const DEFAULT_MAX_BATCH = 100;
 

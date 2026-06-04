@@ -1,4 +1,4 @@
-// Phase 14: wire from agent-worker / desktop agent-host action ctx
+// Phase 14: wire from desktop agent-host / server-host / Convex action ctx.
 //
 // Phase 08 Chunk 5: default `ConvexProjectionWriter` impl (DP-08-c).
 //

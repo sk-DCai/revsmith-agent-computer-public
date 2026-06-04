@@ -1,16 +1,15 @@
-// Projection-family value schemas (pure zod, zero runtime deps).
+// Projection-family schemas and structural boundary contracts (zero runtime deps).
 //
 // Re-homed DOWN from `@revsmith/agent-harness`
-// (`projection/projection-queue.ts`) into the zod-only `capability-protocol`
+// (`projection/projection-queue.ts`) into the protocol-only `capability-protocol`
 // leaf so agent-core can validate / construct projection items without dragging
 // the harness bare barrel (`better-sqlite3` / `@workflow/ai`). The harness
 // re-exports these so every harness-internal importer keeps working unchanged.
 //
-// IMPORTANT (purity): only the PURE zod value schemas live here. The
-// `ProjectionQueuePort` / `ProjectionFlushHandler` stay out of this leaf because
-// they are runtime ports, not protocol schemas. Agent-core owns the neutral port
-// it consumes; harness owns concrete queue implementations and compatibility
-// exports for its local-state layer.
+// IMPORTANT (purity): this leaf owns the zod value schemas plus the neutral,
+// structural projection queue port. The port is deliberately Result-library
+// agnostic so agent-core can consume queues and agent-harness can implement them
+// without either package importing the other through a cycle.
 //
 // `AgentRunIdSchema` is the canonical branded run-id schema; the harness
 // `runtime/run-config.ts` re-exports it so there is a single brand identity
@@ -52,3 +51,52 @@ export const ProjectionQueueItemSchema = z.object({
 });
 
 export type ProjectionQueueItem = z.infer<typeof ProjectionQueueItemSchema>;
+
+/**
+ * Structural queue result accepted by projection code.
+ *
+ * Concrete queues may use richer result implementations internally. The shared
+ * port depends only on the tiny surface callers actually need: `isOk`, `isErr`,
+ * and the corresponding `value` / `error` payload after narrowing.
+ * `neverthrow.Result` satisfies this shape without making the protocol package
+ * depend on `neverthrow`.
+ */
+export type ProjectionQueueResult<T = void, E = unknown> =
+  | ProjectionQueueOk<T, E>
+  | ProjectionQueueErr<T, E>;
+
+export interface ProjectionQueueOk<T = void, E = unknown> {
+  readonly value: T;
+  isOk(): this is ProjectionQueueOk<T, E>;
+  isErr(): this is ProjectionQueueErr<T, E>;
+}
+
+export interface ProjectionQueueErr<T = void, E = unknown> {
+  readonly error: E;
+  isOk(): this is ProjectionQueueOk<T, E>;
+  isErr(): this is ProjectionQueueErr<T, E>;
+}
+
+export interface ProjectionFlushOptions {
+  readonly maxBatch?: number;
+}
+
+export interface ProjectionFlushResult {
+  readonly flushed: number;
+  readonly failed: number;
+}
+
+export type ProjectionFlushHandler<E = unknown> = (
+  items: ReadonlyArray<ProjectionQueueItem>,
+) => Promise<ProjectionQueueResult<void, E>>;
+
+export interface ProjectionQueuePort<E = unknown> {
+  enqueue(
+    item: ProjectionQueueItem,
+  ): Promise<ProjectionQueueResult<void, E>>;
+  flush(
+    handler: ProjectionFlushHandler<E>,
+    opts?: ProjectionFlushOptions,
+  ): Promise<ProjectionQueueResult<ProjectionFlushResult, E>>;
+  deadCount(): Promise<ProjectionQueueResult<number, E>>;
+}

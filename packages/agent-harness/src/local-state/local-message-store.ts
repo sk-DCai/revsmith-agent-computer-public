@@ -1,11 +1,11 @@
 // LocalMessageStore port (P1 — message-persistence rebuild).
 //
-// The desktop renders the chat transcript from a local SQLite `messages` read
-// model instead of from Convex (contract §1, §3). This port is the interface
-// the runtime writes finalized message parts to (at part boundaries, §4) and
-// the agent-host IPC reads the transcript back from. The SQLite adapter lives in
-// `./sqlite/sqlite-message-store.ts`; an in-memory impl backs unit tests of
-// callers that don't want a real DB.
+// The desktop keeps a local SQLite `messages` read model for hot/replay/debug
+// state while mounted chat renders finalized transcript rows from Convex. This
+// port is the interface the runtime uses for local finalized-part snapshots,
+// and the agent-host IPC can read those snapshots back when recovery plumbing
+// needs them. The SQLite adapter lives in `./sqlite/sqlite-message-store.ts`;
+// an in-memory impl backs unit tests of callers that don't want a real DB.
 //
 // Contract notes:
 //   - Rows are a SUBSET of the Convex `messages` shape (contract §6); only the

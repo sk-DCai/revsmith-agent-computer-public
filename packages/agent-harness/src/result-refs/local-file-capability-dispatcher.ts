@@ -49,14 +49,14 @@ export interface LocalFileCapabilityDispatcher {
 }
 
 /**
- * HMAC-signed POST to a Convex `/api/wf/*` endpoint. The result-refs route
+ * HMAC-signed POST to a Convex `/api/agent-runtime/*` endpoint. The result-refs route
  * supplies its app-side bridge fetch; this surface never owns the transport.
  */
-export type WorkflowConvexCall = <T>(path: string, body: unknown) => Promise<T>;
+export type AgentRuntimeConvexCall = <T>(path: string, body: unknown) => Promise<T>;
 
 export interface LocalFileCapabilityDispatcherOptions {
   ctx: LocalFileCapabilityContext;
-  convexCallImpl: WorkflowConvexCall;
+  convexCallImpl: AgentRuntimeConvexCall;
   enqueuePath?: string;
   getPath?: string;
   requestTimeoutMs?: number;
@@ -96,8 +96,8 @@ interface CapabilityRequestLike {
   };
 }
 
-const DEFAULT_ENQUEUE_PATH = "/api/wf/capabilityRequests/enqueue";
-const DEFAULT_GET_PATH = "/api/wf/capabilityRequests/get";
+const DEFAULT_ENQUEUE_PATH = "/api/agent-runtime/capabilityRequests/enqueue";
+const DEFAULT_GET_PATH = "/api/agent-runtime/capabilityRequests/get";
 const DEFAULT_REQUEST_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 
@@ -177,12 +177,12 @@ export function createLocalFileCapabilityDispatcher(
 }
 
 async function scrubConsumedPayload(
-  call: WorkflowConvexCall,
+  call: AgentRuntimeConvexCall,
   orgId: string,
   requestId: string,
 ): Promise<void> {
   await Promise.resolve(
-    call("/api/wf/capabilityRequests/scrub", {
+    call("/api/agent-runtime/capabilityRequests/scrub", {
       orgId,
       requestId,
     }),

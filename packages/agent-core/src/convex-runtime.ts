@@ -13,6 +13,34 @@ export {
 } from "./projection/convex-projection-writer.js";
 
 export {
+  buildIdempotencyKey,
+  isIdempotencyKey,
+  ProjectionContextSchema,
+  type ConvexProjectionWriter,
+  type IdempotencyKey,
+  type ProjectionContext,
+} from "./projection/projection-writer-port.js";
+
+export {
+  ProjectionErrorSchema,
+  type ProjectionError,
+} from "./projection/projection-error.js";
+
+export {
+  ApprovalOrInterruptInputSchema,
+  ArtifactMetadataInputSchema,
+  AuditEventInputSchema,
+  DeliveryOutboxInputSchema,
+  MemoryMutationInputSchema,
+  MessageTimelineInputSchema,
+  ResultRefMetadataInputSchema,
+  TaskOrProjectInputSchema,
+} from "./projection/event-mappers/family-inputs.js";
+
+export { PromotedTaskDraftSchema } from "./task-promotion/promoted-task-draft.js";
+export { ArtifactDraftSchema } from "./artifact-promotion/artifact-draft.js";
+
+export {
   runAgentTurn,
   type RunAgentTurnOptions,
 } from "./turn-loop/run-agent-turn.js";

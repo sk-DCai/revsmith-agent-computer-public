@@ -258,8 +258,8 @@ export interface AgentStreamResult {
 /** Runtime metadata port — exposes the runtime-stable ids. */
 export interface RuntimeMetadata {
   /**
-   * Stable run id for this turn. For Workflow runs this is the workflowRunId;
-   * for desktop runs this is the agent-host run id.
+   * Stable run id for this turn. Server-host runs currently pass the historical
+   * workflowRunId field; desktop runs pass the agent-host run id.
    */
   getRunId(): string;
 }

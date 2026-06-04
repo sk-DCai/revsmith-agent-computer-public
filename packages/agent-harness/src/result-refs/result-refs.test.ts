@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createLocalFileCapabilityDispatcher,
-  type WorkflowConvexCall,
+  type AgentRuntimeConvexCall,
 } from "./local-file-capability-dispatcher.js";
 import { parseLocalFileReadResult } from "./local-file-read.js";
 
-// `WorkflowConvexCall` is generic (`<T>(path, body) => Promise<T>`), which
+// `AgentRuntimeConvexCall` is generic (`<T>(path, body) => Promise<T>`), which
 // `vi.fn` cannot model directly; mock against a concrete monomorphic signature
 // and cast at the injection point.
 type MockConvexCall = (path: string, body: unknown) => Promise<unknown>;
@@ -44,7 +44,7 @@ describe("local file capability dispatcher", () => {
     const sleep = vi.fn().mockResolvedValue(undefined);
     const dispatcher = createLocalFileCapabilityDispatcher({
       ctx,
-      convexCallImpl: convexCall as unknown as WorkflowConvexCall,
+      convexCallImpl: convexCall as unknown as AgentRuntimeConvexCall,
       sleep,
       now: () => 1_000,
       idFactory: () => "id_1",
@@ -61,7 +61,7 @@ describe("local file capability dispatcher", () => {
     });
     expect(convexCall).toHaveBeenNthCalledWith(
       1,
-      "/api/wf/capabilityRequests/enqueue",
+      "/api/agent-runtime/capabilityRequests/enqueue",
       expect.objectContaining({
         orgId: "org_1",
         employeeId: "emp_1",
@@ -81,7 +81,7 @@ describe("local file capability dispatcher", () => {
     );
     expect(convexCall).toHaveBeenNthCalledWith(
       2,
-      "/api/wf/capabilityRequests/get",
+      "/api/agent-runtime/capabilityRequests/get",
       { orgId: "org_1", requestId: "req_1" },
     );
     expect(sleep).not.toHaveBeenCalled();
@@ -99,7 +99,7 @@ describe("local file capability dispatcher", () => {
       });
     const dispatcher = createLocalFileCapabilityDispatcher({
       ctx,
-      convexCallImpl: convexCall as unknown as WorkflowConvexCall,
+      convexCallImpl: convexCall as unknown as AgentRuntimeConvexCall,
     });
 
     await expect(

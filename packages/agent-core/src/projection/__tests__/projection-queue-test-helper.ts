@@ -14,7 +14,7 @@ function queueOk<T>(value: T): ProjectionQueueResult<T, unknown> {
     isErr(): boolean {
       return false;
     },
-  };
+  } as ProjectionQueueResult<T, unknown>;
 }
 
 function queueErr(error: unknown): ProjectionQueueResult<never, unknown> {
@@ -26,7 +26,7 @@ function queueErr(error: unknown): ProjectionQueueResult<never, unknown> {
     isErr(): boolean {
       return true;
     },
-  };
+  } as ProjectionQueueResult<never, unknown>;
 }
 
 function projectionIdempotencyKey(item: ProjectionQueueItem): string {

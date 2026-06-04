@@ -1,6 +1,6 @@
 // Phase 08 Chunk 5: projection-queue → Convex flusher.
 //
-// `flushProjectionQueue` pulls one batch from a core-owned `ProjectionQueuePort`,
+// `flushProjectionQueue` pulls one batch from the shared `ProjectionQueuePort`,
 // dispatches each item to the matching `ConvexProjectionWriter` method, and
 // applies a bounded exponential-backoff retry on `transient` errors only.
 // Validation / permission / not_found / internal errors are TERMINAL — they
@@ -93,7 +93,7 @@ const PROJECTION_QUEUE_HANDLER_OK: ProjectionQueueResult<void, unknown> = {
   isErr(): boolean {
     return false;
   },
-};
+} as ProjectionQueueResult<void, unknown>;
 
 const PROJECTION_QUEUE_HANDLER_FAILED: ProjectionQueueResult<void, unknown> = {
   error: {
@@ -107,7 +107,7 @@ const PROJECTION_QUEUE_HANDLER_FAILED: ProjectionQueueResult<void, unknown> = {
   isErr(): boolean {
     return true;
   },
-};
+} as ProjectionQueueResult<void, unknown>;
 
 function backoffDelay(
   attempt: number,

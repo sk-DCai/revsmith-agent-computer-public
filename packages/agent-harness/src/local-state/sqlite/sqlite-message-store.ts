@@ -1,8 +1,8 @@
 // SQLite-backed `LocalMessageStore` (P1 — message-persistence rebuild).
 //
 // Materializes finalized message rows (with sanitized `uiParts`) into the local
-// SQLite `messages` read model so the desktop renders the transcript locally,
-// never from Convex (contract §1/§3). Mirrors the existing adapter pattern
+// SQLite `messages` read model for hot/replay/debug state. Mounted chat renders
+// finalized transcript rows from Convex. Mirrors the existing adapter pattern
 // (sqlite-event-ledger.ts / sqlite-ref-store.ts):
 //   - async wrapper over synchronous better-sqlite3 (R2);
 //   - Zod validation at the seam on every row read back (R9 —

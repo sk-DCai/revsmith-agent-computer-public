@@ -464,7 +464,7 @@ export {
   type LocalFileCapabilityDispatcher,
   type LocalFileCapabilityDispatcherOptions,
   createLocalFileCapabilityDispatcher,
-  type WorkflowConvexCall,
+  type AgentRuntimeConvexCall,
 } from "./result-refs/local-file-capability-dispatcher.js";
 export {
   type LocalFileReadResult,
