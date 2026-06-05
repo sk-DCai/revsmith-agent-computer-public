@@ -12,7 +12,7 @@ export const InngestEventName = {
 } as const;
 
 export const AgentRunDispatchEventDataSchema = z.object({
-  workflowRunId: z.string().min(1),
+  agentRunId: z.string().min(1),
   orgId: z.string().min(1),
   deadLeaseEpoch: z.number().optional(),
 });
@@ -21,7 +21,7 @@ export type AgentRunDispatchEventData = z.infer<
 >;
 
 export const AgentRunResumeEventDataSchema = z.object({
-  workflowRunId: z.string().min(1),
+  agentRunId: z.string().min(1),
   orgId: z.string().min(1),
   hookToken: z.string().min(1),
   kind: z.enum(["approval", "user_input", "external"]),
@@ -56,15 +56,15 @@ export type OutboxDeliveryEventData = z.infer<
   typeof OutboxDeliveryEventDataSchema
 >;
 
-export function agentRunDispatchEventId(workflowRunId: string): string {
-  return `agent-run:${workflowRunId}`;
+export function agentRunDispatchEventId(agentRunId: string): string {
+  return `agent-run:${agentRunId}`;
 }
 
 export function agentRunResumeEventId(args: {
-  workflowRunId: string;
+  agentRunId: string;
   hookToken: string;
 }): string {
-  return `agent-run-resume:${args.workflowRunId}:${args.hookToken}`;
+  return `agent-run-resume:${args.agentRunId}:${args.hookToken}`;
 }
 
 export function scheduleFireEventId(args: {
