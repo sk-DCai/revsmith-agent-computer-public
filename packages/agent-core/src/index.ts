@@ -105,6 +105,11 @@ export {
 } from "./memory/retrieval/run-recall.js";
 
 export {
+  recallResultToDigest,
+  type RecallDigest,
+} from "./memory/retrieval/recall-digest.js";
+
+export {
   DEFAULT_EVIDENCE_TTL_MS,
   compactEvidenceInput,
   evidenceCaptureFailure,
