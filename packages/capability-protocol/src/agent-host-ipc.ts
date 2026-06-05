@@ -30,6 +30,7 @@ export const agentHostIpcMethods = {
   readVfs: "agentHost.readVfs",
   writeVfs: "agentHost.writeVfs",
   createResultRef: "agentHost.createResultRef",
+  readResultRef: "agentHost.readResultRef",
   promoteResultRef: "agentHost.promoteResultRef",
   flushProjection: "agentHost.flushProjection",
   // P1 (message-persistence rebuild): renderer reads the transcript from the
@@ -479,6 +480,46 @@ export function parseAgentHostCreateResultRefResponse(
   value: unknown,
 ): AgentHostCreateResultRefResponse {
   return agentHostCreateResultRefResponseSchema.parse(value);
+}
+
+// agentHost.readResultRef ----------------------------------------------------
+
+export const agentHostReadResultRefRequestSchema = z.object({
+  agentRunId: agentRunIdSchema,
+  refId: z.string().min(1).max(256),
+});
+
+export type AgentHostReadResultRefRequest = z.infer<
+  typeof agentHostReadResultRefRequestSchema
+>;
+
+export const agentHostReadResultRefResponseSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    bytesBase64: z.string().max(Math.ceil((MAX_VFS_READ_BYTES * 4) / 3) + 4),
+    mediaType: z.string().max(256).optional(),
+    byteSize: z.number().int().nonnegative().max(MAX_VFS_READ_BYTES),
+  }),
+  z.object({
+    ok: z.literal(false),
+    error: ipcErrorSchema,
+  }),
+]);
+
+export type AgentHostReadResultRefResponse = z.infer<
+  typeof agentHostReadResultRefResponseSchema
+>;
+
+export function parseAgentHostReadResultRefRequest(
+  value: unknown,
+): AgentHostReadResultRefRequest {
+  return agentHostReadResultRefRequestSchema.parse(value);
+}
+
+export function parseAgentHostReadResultRefResponse(
+  value: unknown,
+): AgentHostReadResultRefResponse {
+  return agentHostReadResultRefResponseSchema.parse(value);
 }
 
 // agentHost.promoteResultRef ------------------------------------------------
