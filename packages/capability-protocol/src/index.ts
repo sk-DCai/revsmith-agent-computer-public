@@ -340,7 +340,6 @@ export type {
 export {
   AgentRunConfigSchema,
   AgentThreadIdSchema,
-  WorkflowRunIdSchema,
 } from "./run-config.js";
 export type {
   AgentRunActor,
@@ -348,7 +347,6 @@ export type {
   AgentRunModelMetadata,
   AgentRuntimeLocation,
   AgentThreadId,
-  WorkflowRunId,
 } from "./run-config.js";
 
 export {

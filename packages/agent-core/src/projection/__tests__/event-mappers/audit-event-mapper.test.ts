@@ -9,7 +9,6 @@ const ctx: ProjectionContext = {
   conversationId: "conv-1",
   taskId: "task-1",
   agentRunId: "run-1",
-  workflowRunId: "wfr-1",
 };
 
 const runStarted = AgentRunEventSchema.parse({
@@ -86,7 +85,6 @@ describe("mapAuditEvent", () => {
       conversationId: "conv-1",
       taskId: "task-1",
       agentRunId: "run-1",
-      workflowRunId: "wfr-1",
       reason: "run started",
     });
   });
@@ -99,7 +97,6 @@ describe("mapAuditEvent", () => {
       conversationId: "conv-1",
       taskId: "task-1",
       agentRunId: "run-1",
-      workflowRunId: "wfr-1",
       reason: "run completed",
       durationMs: 1000,
       finalMessageCount: 3,

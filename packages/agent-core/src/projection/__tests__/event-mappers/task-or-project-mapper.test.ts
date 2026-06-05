@@ -8,7 +8,6 @@ const ctx: ProjectionContext = {
   employeeId: "emp-1",
   taskId: "task-1",
   agentRunId: "run-1",
-  workflowRunId: "wfr-1",
 };
 
 const ctxNoTask: ProjectionContext = {
@@ -96,7 +95,7 @@ describe("mapTaskOrProjectEvent", () => {
       orgId: "org-1",
       employeeId: "emp-1",
       taskId: "task-1",
-      workflowRunId: "wfr-1",
+      agentRunId: "run-1",
       status: "running_active",
     });
   });
@@ -107,7 +106,7 @@ describe("mapTaskOrProjectEvent", () => {
       orgId: "org-1",
       employeeId: "emp-1",
       taskId: "task-1",
-      workflowRunId: "wfr-1",
+      agentRunId: "run-1",
       status: "completed",
       durationMs: 1234,
       finalMessageCount: 7,
@@ -120,7 +119,7 @@ describe("mapTaskOrProjectEvent", () => {
       orgId: "org-1",
       employeeId: "emp-1",
       taskId: "task-1",
-      workflowRunId: "wfr-1",
+      agentRunId: "run-1",
       status: "failed",
       errorMessage: "boom",
     });
@@ -132,7 +131,7 @@ describe("mapTaskOrProjectEvent", () => {
       orgId: "org-1",
       employeeId: "emp-1",
       taskId: "task-1",
-      workflowRunId: "wfr-1",
+      agentRunId: "run-1",
       status: "cancelled",
       cancelReason: "user_aborted",
     });

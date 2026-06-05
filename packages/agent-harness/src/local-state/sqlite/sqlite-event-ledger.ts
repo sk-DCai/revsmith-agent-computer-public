@@ -44,7 +44,6 @@ interface AgentRunEventRow {
   readonly agent_run_id: string;
   readonly seq: number;
   readonly event_id: string;
-  readonly workflow_run_id: string | null;
   readonly type: string;
   readonly source: string;
   readonly created_at: string;
@@ -126,9 +125,6 @@ function parseRow(row: AgentRunEventRow): Result<AgentRunEvent, HarnessError> {
   const candidate = {
     eventId: row.event_id,
     agentRunId: row.agent_run_id,
-    ...(row.workflow_run_id !== null
-      ? { workflowRunId: row.workflow_run_id }
-      : {}),
     seq: row.seq,
     createdAt: row.created_at,
     source: row.source,
@@ -153,11 +149,11 @@ function parseRow(row: AgentRunEventRow): Result<AgentRunEvent, HarnessError> {
 
 const INSERT_SQL =
   "INSERT INTO agent_run_events " +
-  "(agent_run_id, seq, event_id, workflow_run_id, type, source, created_at, payload_json) " +
-  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+  "(agent_run_id, seq, event_id, type, source, created_at, payload_json) " +
+  "VALUES (?, ?, ?, ?, ?, ?, ?)";
 
 const READ_SQL =
-  "SELECT agent_run_id, seq, event_id, workflow_run_id, type, source, created_at, payload_json " +
+  "SELECT agent_run_id, seq, event_id, type, source, created_at, payload_json " +
   "FROM agent_run_events " +
   "WHERE agent_run_id = @agentRunId AND seq >= @fromSeq AND seq <= @toSeq " +
   "ORDER BY seq ASC " +
@@ -180,16 +176,7 @@ export function createSqliteEventLedger(
 ): LocalEventLedger {
   const { store } = options;
   // Prepare once; better-sqlite3 caches the compiled statement.
-  type InsertBind = [
-    string,
-    number,
-    string,
-    string | null,
-    string,
-    string,
-    string,
-    string,
-  ];
+  type InsertBind = [string, number, string, string, string, string, string];
   const insertStmt = store.prepare<InsertBind, unknown>(INSERT_SQL);
   const readStmt = store.prepare<AgentRunEventReadBindings, AgentRunEventRow>(
     READ_SQL,
@@ -209,7 +196,6 @@ export function createSqliteEventLedger(
         validated.agentRunId,
         validated.seq,
         validated.eventId,
-        validated.workflowRunId ?? null,
         validated.type,
         validated.source,
         validated.createdAt,

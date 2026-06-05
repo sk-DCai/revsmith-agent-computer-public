@@ -240,7 +240,7 @@ export function createConvexProjectionWriter(
           orgId: input.orgId,
           employeeId: input.employeeId,
           conversationId: input.conversationId,
-          workflowRunId: input.sourceWorkflowRunId,
+          agentRunId: input.sourceAgentRunId,
           triggerType: input.triggerType,
           triggerMetadata: input.metadata,
           promotionReasons: input.promotionReasons,
@@ -267,7 +267,7 @@ export function createConvexProjectionWriter(
         taskId: input.taskId,
         status: input.status,
         runtimeRequestId: idempotencyKey,
-        workflowRunId: input.workflowRunId ?? null,
+        agentRunId: input.agentRunId ?? null,
         ...(input.errorMessage !== undefined && {
           result: { errorMessage: input.errorMessage },
         }),

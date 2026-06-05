@@ -61,8 +61,6 @@ export {
   type AgentRuntimeLocation,
   type AgentThreadId,
   AgentThreadIdSchema,
-  type WorkflowRunId,
-  WorkflowRunIdSchema,
 } from "./runtime/run-config.js";
 // Tool-loop agent session — the Convex-safe runtime wrapper (wraps `ai`'s
 // `ToolLoopAgent`, NOT `@workflow/ai`'s `DurableAgent`). This is the runtime the

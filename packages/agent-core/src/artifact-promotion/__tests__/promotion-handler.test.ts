@@ -24,7 +24,6 @@ const context: ProjectionContext = {
   employeeId: "emp-1",
   agentRunId: "run-1",
   conversationId: "conv-1",
-  workflowRunId: "wfr-1",
 };
 
 const baseCandidate: ArtifactPromotionEvaluationInput = {

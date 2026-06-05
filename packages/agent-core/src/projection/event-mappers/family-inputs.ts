@@ -128,7 +128,7 @@ export const TaskOrProjectInputSchema = z
     orgId: BoundedIdSchema,
     employeeId: BoundedIdSchema,
     taskId: BoundedIdSchema.optional(),
-    workflowRunId: BoundedIdSchema.optional(),
+    agentRunId: BoundedIdSchema.optional(),
     status: TaskOrProjectStatusSchema,
     // `durationMs` / `error.message` / `reason` flow through here for the
     // Convex mutation's optional `result`/`triggerMetadata` fields. We
@@ -294,7 +294,6 @@ export const AuditEventInputSchema = z
     conversationId: BoundedIdSchema.optional(),
     taskId: BoundedIdSchema.optional(),
     agentRunId: BoundedIdSchema,
-    workflowRunId: BoundedIdSchema.optional(),
     // `reason` is the human-readable audit reason — typically the cancel
     // reason, error message, or "run completed".
     reason: BoundedTextSchema,

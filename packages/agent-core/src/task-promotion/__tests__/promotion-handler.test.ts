@@ -23,7 +23,6 @@ const context: ProjectionContext = {
   employeeId: "emp-1",
   agentRunId: "run-1",
   conversationId: "conv-1",
-  workflowRunId: "wfr-1",
 };
 
 const baseCandidate: PromotionEvaluationInput = {
@@ -33,7 +32,6 @@ const baseCandidate: PromotionEvaluationInput = {
   agentRunId: "run-1",
   orgId: "org-1",
   employeeId: "emp-1",
-  workflowRunId: "wfr-1",
   sourceConversationId: "conv-1",
   todoId: "todo-7",
 };

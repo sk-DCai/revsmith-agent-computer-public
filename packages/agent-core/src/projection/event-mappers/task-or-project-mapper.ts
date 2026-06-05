@@ -56,7 +56,7 @@ export function mapTaskOrProjectEvent(
     orgId: context.orgId,
     employeeId: context.employeeId,
     taskId: context.taskId,
-    workflowRunId: context.workflowRunId,
+    agentRunId: context.agentRunId,
   } as const;
 
   let candidate: TaskOrProjectInput;

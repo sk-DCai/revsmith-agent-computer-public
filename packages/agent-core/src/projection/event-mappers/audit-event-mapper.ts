@@ -73,7 +73,6 @@ export function mapAuditEvent(
     conversationId: context.conversationId,
     taskId: context.taskId,
     agentRunId: context.agentRunId,
-    workflowRunId: context.workflowRunId,
     reason: reasonFor(event),
     ...(event.type === "run.completed" && {
       durationMs: event.payload.durationMs,

@@ -38,8 +38,6 @@ export {
   type AgentRuntimeLocation,
   type AgentThreadId,
   AgentThreadIdSchema,
-  type WorkflowRunId,
-  WorkflowRunIdSchema,
 } from "./runtime/run-config.js";
 export {
   type CreateWorkflowEntrypointOptions,

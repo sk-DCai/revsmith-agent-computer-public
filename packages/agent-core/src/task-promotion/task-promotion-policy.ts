@@ -77,7 +77,6 @@ export const PromotionEvaluationInputSchema = z
     candidateDescription: DescriptionSchema.optional(),
     parentTaskId: BoundedIdSchema.optional(),
     agentRunId: BoundedIdSchema,
-    workflowRunId: BoundedIdSchema.optional(),
     sourceConversationId: BoundedIdSchema.optional(),
     orgId: BoundedIdSchema,
     employeeId: BoundedIdSchema,

@@ -106,27 +106,6 @@ describe("createSqliteEventLedger - round-trip", () => {
       expect(seen[0].payload.resultRefIds).toEqual(["ref_2"]);
     }
   });
-
-  it("preserves workflowRunId when present, and omits when absent", async () => {
-    const ledger = createSqliteEventLedger({ store });
-    const withWf = AgentRunEventSchema.parse({
-      eventId: "evt_wf_1",
-      agentRunId: RUN_A,
-      workflowRunId: "wf_1",
-      seq: 1,
-      createdAt: FIXED_DATE,
-      source: "harness",
-      type: "message.created",
-      payload: { messageId: "m1", role: "user", createdAt: FIXED_DATE },
-    });
-    const withoutWf = makeMessageCreatedEvent(2);
-    expect((await ledger.append(withWf)).isOk()).toBe(true);
-    expect((await ledger.append(withoutWf)).isOk()).toBe(true);
-    const seen = await collect(ledger.read({ agentRunId: RUN_A }));
-    expect(seen).toHaveLength(2);
-    expect(seen[0]?.workflowRunId).toBe("wf_1");
-    expect(seen[1]?.workflowRunId).toBeUndefined();
-  });
 });
 
 describe("createSqliteEventLedger - isolation", () => {

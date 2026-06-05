@@ -83,7 +83,7 @@ export type CommitBatchPersistSink = (
 export interface PersistFinalizedMessagesArgs {
   /** The readable from `result.toUIMessageStream()`. */
   readonly stream: ReadableStream<UIMessageChunk>;
-  /** Stable run id (the workflowRunId). Keys `agentRunId` + `requestId`. */
+  /** Stable run id (the agentRunId). Keys `agentRunId` + `requestId`. */
   readonly agentRunId: string;
   /** Conversation the run belongs to. */
   readonly conversationId: string;

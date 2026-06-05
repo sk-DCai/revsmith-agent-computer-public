@@ -15,7 +15,7 @@
 
 import { err, type Result } from "neverthrow";
 import { type HarnessError } from "../runtime/errors.js";
-import type { AgentRunId, WorkflowRunId } from "../runtime/run-config.js";
+import type { AgentRunId } from "../runtime/run-config.js";
 import {
   type AgentRunEvent,
   AgentRunEventSchema,
@@ -27,7 +27,6 @@ import type { SeqAllocator } from "./event-seq.js";
 
 export interface AppendRunEventPartial {
   readonly agentRunId: AgentRunId;
-  readonly workflowRunId?: WorkflowRunId;
   // `type` and `payload` from the discriminated event-data union.
   readonly data: AgentRunEventData;
 }
@@ -68,9 +67,6 @@ async function appendInternal(
   const candidate = {
     eventId: idFactory(),
     agentRunId: input.partial.agentRunId,
-    ...(input.partial.workflowRunId !== undefined
-      ? { workflowRunId: input.partial.workflowRunId }
-      : {}),
     seq,
     createdAt: now.toISOString(),
     source: input.source,

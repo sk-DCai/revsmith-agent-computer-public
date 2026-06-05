@@ -29,7 +29,7 @@
 import { z } from "zod";
 import { CancelReasonSchema } from "./cancellation.js";
 import { AgentRunIdSchema } from "./projection-family.js";
-import { AgentRunConfigSchema, WorkflowRunIdSchema } from "./run-config.js";
+import { AgentRunConfigSchema } from "./run-config.js";
 import { RunErrorSchema } from "./run-error.js";
 
 // --- shared sub-schemas -------------------------------------------------------
@@ -435,7 +435,6 @@ export type AgentRunEventSource = z.infer<typeof AgentRunEventSourceSchema>;
 const envelopeFields = {
   eventId: z.string().min(1),
   agentRunId: AgentRunIdSchema,
-  workflowRunId: WorkflowRunIdSchema.optional(),
   seq: z.number().int().nonnegative(),
   createdAt: z.string().datetime(),
   source: AgentRunEventSourceSchema,

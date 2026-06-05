@@ -171,7 +171,6 @@ export const agentHostStartRunRequestSchema = z.object({
    * `org:${conversationId}` synthetic fallback.
    */
   orgId: z.string().min(1),
-  workflowRunId: z.string().min(1).optional(),
   employeeId: z.string().min(1),
   modelRoute: modelRouteSchema,
   // PR-28 review MED-2 (sec): cap grants array — other array fields on this

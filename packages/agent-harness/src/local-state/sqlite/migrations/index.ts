@@ -29,7 +29,6 @@ CREATE TABLE agent_run_events (
   agent_run_id     TEXT    NOT NULL,
   seq              INTEGER NOT NULL,
   event_id         TEXT    NOT NULL,
-  workflow_run_id  TEXT,
   type             TEXT    NOT NULL,
   source           TEXT    NOT NULL,
   created_at       TEXT    NOT NULL,

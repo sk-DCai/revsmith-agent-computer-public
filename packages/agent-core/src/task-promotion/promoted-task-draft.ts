@@ -101,7 +101,6 @@ export const PromotedTaskDraftSchema = z
     status: PromotedTaskStatusSchema.default("running_active"),
     priority: PromotedTaskPrioritySchema.default("normal"),
     sourceAgentRunId: BoundedIdSchema,
-    sourceWorkflowRunId: BoundedIdSchema.optional(),
     sourceConversationId: BoundedIdSchema.optional(),
     sourceTodoId: ShortStringSchema.optional(),
     triggerType: ShortStringSchema.default("user_explicit"),

@@ -107,7 +107,6 @@ function buildDraft(input: PromotionEvaluationInput): PromotedTaskDraft {
     title: input.candidateTitle,
     description: input.candidateDescription ?? "",
     sourceAgentRunId: input.agentRunId,
-    sourceWorkflowRunId: input.workflowRunId,
     sourceTodoId: input.todoId,
     triggerType,
     promotionReasons: [convexReason],

@@ -149,15 +149,6 @@ describe("agentHostStartRunRequestSchema", () => {
     ).toBe(false);
   });
 
-  it("accepts an optional workflowRunId", () => {
-    expect(
-      agentHostStartRunRequestSchema.safeParse({
-        ...valid,
-        workflowRunId: "wf-1",
-      }).success,
-    ).toBe(true);
-  });
-
   it("rejects when agentRunId is missing", () => {
     const { agentRunId: _omit, ...rest } = valid;
     expect(agentHostStartRunRequestSchema.safeParse(rest).success).toBe(false);

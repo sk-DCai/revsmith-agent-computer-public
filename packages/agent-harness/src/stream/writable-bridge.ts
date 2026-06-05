@@ -30,7 +30,7 @@ import type { AgentRunEventData } from "../events/event-types.js";
 import type { LocalEventLedger } from "../events/local-event-ledger.js";
 import type { HarnessError } from "../runtime/errors.js";
 import { toHarnessError } from "../runtime/errors.js";
-import type { AgentRunId, WorkflowRunId } from "../runtime/run-config.js";
+import type { AgentRunId } from "../runtime/run-config.js";
 import { adaptAiSdkUiChunk } from "./ai-sdk-stream.js";
 import type { TimelineEvent } from "./timeline-event.js";
 
@@ -40,7 +40,6 @@ export interface PipeDurableAgentStreamToLedgerArgs {
   readonly ledger: LocalEventLedger;
   readonly allocator: SeqAllocator;
   readonly downstream: WritableStream<UIMessageChunk>;
-  readonly workflowRunId?: WorkflowRunId;
   readonly onTimelineEvent?: (event: TimelineEvent) => void;
 }
 
@@ -118,7 +117,6 @@ interface RecordChunkToLedgerArgs {
   readonly source: AgentRunEventSource;
   readonly ledger: LocalEventLedger;
   readonly allocator: SeqAllocator;
-  readonly workflowRunId?: WorkflowRunId;
   readonly onTimelineEvent?: (event: TimelineEvent) => void;
 }
 
@@ -156,9 +154,6 @@ async function recordChunkToLedger(
       source: args.source,
       partial: {
         agentRunId: args.agentRunId,
-        ...(args.workflowRunId !== undefined
-          ? { workflowRunId: args.workflowRunId }
-          : {}),
         data,
       },
     });
@@ -186,9 +181,6 @@ export function pipeDurableAgentStreamToLedger(
       source: args.source,
       ledger: args.ledger,
       allocator: args.allocator,
-      ...(args.workflowRunId !== undefined
-        ? { workflowRunId: args.workflowRunId }
-        : {}),
       ...(args.onTimelineEvent !== undefined
         ? { onTimelineEvent: args.onTimelineEvent }
         : {}),
@@ -245,8 +237,8 @@ export function pipeDurableAgentStreamToLedger(
 // runtime. There is NO `downstream`/`writable`: the caller already owns the
 // readable (from `ToolLoopAgent.stream(...).toUIMessageStream()`) and hands it
 // here to be drained into the ledger. Everything else — agentRunId, source,
-// ledger, allocator, workflowRunId, onTimelineEvent — is identical, so both
-// runtimes produce the same ledger events.
+// ledger, allocator, onTimelineEvent — is identical, so both runtimes produce
+// the same ledger events.
 export interface PipeUiMessageStreamToLedgerArgs {
   readonly agentRunId: AgentRunId;
   readonly source: AgentRunEventSource;
@@ -255,7 +247,6 @@ export interface PipeUiMessageStreamToLedgerArgs {
   // The readable UI-message stream to consume, typically the result of
   // `result.toUIMessageStream()` from a ToolLoopAgent stream call.
   readonly readable: ReadableStream<UIMessageChunk>;
-  readonly workflowRunId?: WorkflowRunId;
   readonly onTimelineEvent?: (event: TimelineEvent) => void;
 }
 
@@ -292,9 +283,6 @@ export async function pipeUiMessageStreamToLedger(
         source: args.source,
         ledger: args.ledger,
         allocator: args.allocator,
-        ...(args.workflowRunId !== undefined
-          ? { workflowRunId: args.workflowRunId }
-          : {}),
         ...(args.onTimelineEvent !== undefined
           ? { onTimelineEvent: args.onTimelineEvent }
           : {}),

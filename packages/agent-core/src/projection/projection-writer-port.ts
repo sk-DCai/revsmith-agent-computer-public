@@ -82,7 +82,6 @@ export const ProjectionContextSchema = z
     conversationId: BoundedIdSchema.optional(),
     taskId: BoundedIdSchema.optional(),
     agentRunId: BoundedIdSchema,
-    workflowRunId: BoundedIdSchema.optional(),
   })
   .strict();
 
