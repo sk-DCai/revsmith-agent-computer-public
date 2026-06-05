@@ -8,10 +8,8 @@
 //     events streamed back to the renderer through the supervisor)
 //
 // Both consumers (the supervisor in `apps/desktop/electron/main.ts` and the
-// renderer) revalidate the inner `event` payload against
-// `TimelineEventSchema` from `@revsmith/agent-harness` at the renderer-bound
-// seam; this module keeps the harness schema as `z.unknown()` to honor the
-// `capability-protocol` allowed: [] direction rule.
+// renderer) revalidate the inner `event` payload against the pure
+// `TimelineEventSchema` from this package at the renderer-bound seam.
 
 import { z } from "zod";
 
@@ -34,7 +32,7 @@ export const agentHostStreamEventLineSchema = z.object({
   kind: z.literal("event"),
   agentRunId: z.string().min(1),
   // The inner timeline event is validated by the consumer against
-  // `TimelineEventSchema` from `@revsmith/agent-harness`.
+  // `TimelineEventSchema` from `@revsmith/capability-protocol`.
   event: z.unknown(),
 });
 

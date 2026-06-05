@@ -6,7 +6,9 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./step-ledger-part": "./src/step-ledger-part.ts",
+    "./timeline-event": "./src/timeline-event.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
