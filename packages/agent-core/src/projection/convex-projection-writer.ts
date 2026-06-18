@@ -106,10 +106,25 @@ export type ProjectionRunMutation = (
 //   memoryInternalRemove                → internal.memory.internalRemove
 export interface ProjectionMutationRefs {
   readonly messagesInternalPersistBatch: unknown;
+  /**
+   * Public `messages:persistBatchFromAgent` wrapper. Optional: only the desktop
+   * projector supplies it (it drains the message_timeline outbox with a user
+   * JWT, which cannot reach the internal mutation). When omitted, the
+   * commit-batch drain uses `messagesInternalPersistBatch` (the cloud path).
+   */
+  readonly messagesPersistBatchFromAgent?: unknown;
   readonly tasksInternalCreateForAgent: unknown;
   readonly tasksInternalUpdateProjection: unknown;
   readonly artifactsInternalCreatePreview: unknown;
   readonly approvalsInternalRequestFromWorkflow: unknown;
+  /**
+   * Public `approvals:beginGatedToolRequestFromAgent` wrapper. Optional: only
+   * the desktop projector supplies it (its streamed-turn gated-tool path needs
+   * the `gatedToolRequests` row the in-app card reads). When omitted, an
+   * `approval.requested` carrying `toolName` falls back to
+   * `approvalsInternalRequestFromWorkflow` (the cloud path).
+   */
+  readonly approvalsBeginGatedToolRequestFromAgent?: unknown;
   readonly outboxInternalEnqueue: unknown;
   readonly memoryInternalCreate: unknown;
   readonly memoryInternalUpdate: unknown;
@@ -183,7 +198,12 @@ export function createConvexProjectionWriter(
               "commit.batch message_timeline requires agentRunId, commitSeq, and parts",
           });
         }
-        return safeCall(runMutation, refs.messagesInternalPersistBatch, {
+        // Prefer the public wrapper (desktop user-JWT drain); fall back to the
+        // internal mutation (cloud path) when no wrapper ref is supplied.
+        const persistRef =
+          refs.messagesPersistBatchFromAgent ??
+          refs.messagesInternalPersistBatch;
+        return safeCall(runMutation, persistRef, {
           conversationId: input.conversationId,
           employeeId: input.employeeId,
           orgId: input.orgId,
@@ -392,6 +412,42 @@ export function createConvexProjectionWriter(
               kind: "validation",
               message: "approval.requested requires hookToken",
             });
+          }
+          // Desktop streamed-turn GATED-TOOL path. When `toolName` is present
+          // and the desktop supplied the wrapper ref, route to the public
+          // `beginGatedToolRequestFromAgent` mutation — it creates the
+          // `gatedToolRequests` row (status `waiting_approval`) + pending
+          // approval that the IN-APP Approve/Deny card reads via
+          // `listPendingByConversation` WITHOUT requiring a task.
+          // `internalRequestFromWorkflow` only creates a taskless approval that
+          // the in-app card cannot surface (it indexes by task), so it can't be
+          // used here.
+          if (
+            input.toolName !== undefined &&
+            refs.approvalsBeginGatedToolRequestFromAgent !== undefined
+          ) {
+            return safeCall(
+              runMutation,
+              refs.approvalsBeginGatedToolRequestFromAgent,
+              {
+                orgId: input.orgId,
+                employeeId: input.employeeId,
+                ...(input.conversationId !== undefined
+                  ? { conversationId: input.conversationId }
+                  : {}),
+                ...(input.taskId !== undefined
+                  ? { taskId: input.taskId }
+                  : {}),
+                toolName: input.toolName,
+                actionType: input.actionType ?? input.toolName,
+                intent: input.approvalRef ?? "approval",
+                riskLevel: input.riskLevel ?? "high",
+                displayArgs: input.displayArgs ?? input.summary ?? "",
+                argsHash: input.argsHash ?? input.interruptId,
+                idempotencyKey: input.idempotencyKey ?? input.hookToken,
+                hookToken: input.hookToken,
+              },
+            );
           }
           // C3 (cutover): create the pending approval row in Convex IMMEDIATELY
           // at the suspend commit boundary (contract §4) so a channel worker or

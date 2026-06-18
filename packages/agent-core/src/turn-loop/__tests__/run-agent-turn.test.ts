@@ -369,6 +369,7 @@ function buildPorts(
     streamWriter: overrides.streamWriter ?? fakeStreamWriter(),
     runtimeMetadata: overrides.runtimeMetadata ?? fakeRuntimeMetadata(),
     cancellation: overrides.cancellation ?? fakeCancellation(),
+    ...(overrides.suspension ? { suspension: overrides.suspension } : {}),
     memoryRead: overrides.memoryRead ?? fakeMemoryRead(),
     memoryWrite: overrides.memoryWrite ?? fakeMemoryWrite(),
     skillContext: overrides.skillContext ?? fakeSkillContext(),
@@ -808,6 +809,74 @@ describe("runAgentTurn", () => {
     const result = await runAgentTurn(baseInput(), ports);
     expect(result.ok).toBe(true);
     expect(activeToolsArg).toEqual([]);
+  });
+
+  it("empties activeTools in prepareStep once suspended (approval gate)", async () => {
+    let info: { kind: "approval"; toolName: string; toolCallId: string } | null =
+      null;
+    const suspension = {
+      isSuspended: async () => info !== null,
+      getSuspension: async () => info,
+    };
+    let activeToolsArg: readonly string[] | undefined;
+    const streamWriter: StreamWriter = {
+      runAgentStream: async (input) => {
+        // A gated tool tripped mid-step (the runtime's onInterrupt hook would
+        // flip this signal); the loop must stop offering tools next step.
+        info = { kind: "approval", toolName: "write_file", toolCallId: "tc_1" };
+        const decision = await input.prepareStep!({
+          stepNumber: 1,
+          messages: input.messages,
+          steps: [],
+        });
+        activeToolsArg = decision.activeTools;
+        return { uiMessages: [], steps: [{}], finishReason: "stop" };
+      },
+    };
+    const ports = buildPorts({
+      suspension,
+      streamWriter,
+      toolRegistry: fakeToolRegistry(["a", "b"]),
+    });
+    const result = await runAgentTurn(baseInput(), ports);
+    expect(result.ok).toBe(true);
+    expect(activeToolsArg).toEqual([]);
+  });
+
+  it("returns a suspended result when a gate suspended the turn", async () => {
+    const info = {
+      kind: "approval" as const,
+      toolName: "write_file",
+      toolCallId: "tc_42",
+    };
+    const suspension = {
+      isSuspended: async () => true,
+      getSuspension: async () => info,
+    };
+    const ports = buildPorts({ suspension });
+    const result = await runAgentTurn(baseInput(), ports);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.cancelled).toBe(false);
+    // Narrow to the suspended member and assert it carries the gate details.
+    if (result.value.cancelled || !result.value.suspended) {
+      throw new Error("expected a suspended result");
+    }
+    expect(result.value.suspension).toEqual(info);
+  });
+
+  it("returns a normal success when suspension port present but never tripped", async () => {
+    const suspension = {
+      isSuspended: async () => false,
+      getSuspension: async () => null,
+    };
+    const ports = buildPorts({ suspension });
+    const result = await runAgentTurn(baseInput(), ports);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.cancelled).toBe(false);
+    if (result.value.cancelled) return;
+    expect(result.value.suspended ?? false).toBe(false);
   });
 
   it("returns validation error on bad input", async () => {

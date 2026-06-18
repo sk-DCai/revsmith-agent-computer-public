@@ -263,6 +263,55 @@ describe("flushProjectionQueue", () => {
     }
   });
 
+  it("does not let a terminal failure block a later direct approval payload", async () => {
+    const queue = createTestProjectionQueue();
+    await queue.enqueue(queueItem("task_or_project", 1, { not: "an-event" }));
+    await queue.enqueue(
+      queueItem("approval_or_interrupt", 2, {
+        eventType: "approval.requested",
+        orgId: "org-live",
+        employeeId: "emp-live",
+        conversationId: "conv-live",
+        interruptId: "tool-call-live",
+        approvalRef: "write file",
+        interruptKind: "approval",
+        riskLevel: "high",
+        displayArgs: '{"path":"/workspace/example.txt"}',
+        summary: "approval needed",
+        hookToken: "desktop-approval:run-1:tool-call-live",
+      }),
+    );
+
+    const writeApprovalOrInterrupt = vi.fn().mockResolvedValue(ok(undefined));
+    const writer = noopWriter({ writeApprovalOrInterrupt });
+
+    const result = await flushProjectionQueue({
+      queue,
+      writer,
+      context,
+      sleep: async () => {},
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.flushed).toBe(1);
+      expect(result.value.failed).toBe(1);
+    }
+    expect(writeApprovalOrInterrupt).toHaveBeenCalledTimes(1);
+
+    const second = await flushProjectionQueue({
+      queue,
+      writer,
+      context,
+      sleep: async () => {},
+    });
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      expect(second.value.flushed).toBe(0);
+      expect(second.value.failed).toBe(0);
+    }
+  });
+
   it("flushes direct delivery_outbox payloads produced by channel routing", async () => {
     const queue = createTestProjectionQueue();
     await queue.enqueue(

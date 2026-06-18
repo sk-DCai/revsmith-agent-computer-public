@@ -268,6 +268,19 @@ export const ApprovalOrInterruptInputSchema = z
     // by the harness).
     riskLevel: RiskLevelSchema.optional(),
     displayArgs: BoundedTextSchema.optional(),
+    // Desktop streamed-turn GATED-TOOL path: when `toolName` is present the
+    // writer routes `approval.requested` to the public
+    // `approvals:beginGatedToolRequestFromAgent` wrapper, which creates a
+    // `gatedToolRequests` row (status `waiting_approval`) + a pending approval
+    // — the exact shape the renderer's Approve/Deny card reads via
+    // `approvals:listPendingByConversation` WITHOUT needing a task. The cloud
+    // path omits `toolName` and keeps the `internalRequestFromWorkflow`
+    // mapping. `actionType`/`argsHash`/`idempotencyKey` are the extra fields
+    // that wrapper requires; the desktop enqueue supplies them.
+    toolName: ShortStringSchema.optional(),
+    actionType: ShortStringSchema.optional(),
+    argsHash: ShortStringSchema.optional(),
+    idempotencyKey: ShortStringSchema.optional(),
   })
   .strict();
 

@@ -51,6 +51,7 @@ import {
   ApprovalOrInterruptInputSchema,
   DeliveryOutboxInputSchema,
   MemoryMutationInputSchema,
+  MessageTimelineInputSchema,
 } from "./event-mappers/family-inputs.js";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -257,7 +258,18 @@ async function writeDirectPayloadForItem(
       if (!parsed.success) return null;
       return writer.writeMemoryMutation(parsed.data, idempotencyKey);
     }
-    case "message_timeline":
+    case "message_timeline": {
+      // The desktop suspend/turn-commit boundary enqueues a fully-formed
+      // `commit.batch` MessageTimelineInput DIRECT payload (not an AgentRunEvent
+      // — `parseEvent` returns null for it). Without this case the desktop
+      // `message_timeline` drain returns null → "payload is not an AgentRunEvent
+      // or supported direct projection payload", failing EVERY message flush and
+      // blocking the FIFO outbox. The cloud path still maps from an event via
+      // `writeForItem`.
+      const parsed = MessageTimelineInputSchema.safeParse(item.payload);
+      if (!parsed.success) return null;
+      return writer.writeMessageTimeline(parsed.data, idempotencyKey);
+    }
     case "result_ref_metadata":
     case "audit_event":
       return null;
@@ -365,14 +377,16 @@ export async function flushProjectionQueue(
           flushed += 1;
         } else {
           failed += 1;
-          batchRejected = true;
-          break;
+          if (isTransient(itemResult.error)) {
+            batchRejected = true;
+            break;
+          }
         }
       }
-      // Return an error if any item failed or if abort left part of the batch
-      // unprocessed. The queue keeps the entire batch on handler
-      // failure; already-written items are safe to retry because every writer
-      // call carries the item idempotency key.
+      // Return an error only when a transient failure or abort left part of the
+      // batch unprocessed. Terminal per-item failures (validation, permission,
+      // not_found, internal) are counted and acknowledged so stale rows cannot
+      // starve newer projection work behind them.
       return batchRejected
         ? PROJECTION_QUEUE_HANDLER_FAILED
         : PROJECTION_QUEUE_HANDLER_OK;

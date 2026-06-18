@@ -95,6 +95,8 @@ export type RunAgentTurnInput = z.infer<typeof RunAgentTurnInputSchema>;
 
 export interface RunAgentTurnSuccess {
   readonly cancelled: false;
+  /** Discriminant against `RunAgentTurnSuspended` (which sets `true`). */
+  readonly suspended?: false;
   /**
    * Ids of the assistant UI messages the loop projected via the
    * `ProjectionWriter` port. Empty when the model produced no assistant
@@ -115,7 +117,28 @@ export interface RunAgentTurnCancelled {
   readonly reason: string | null;
 }
 
-export type RunAgentTurnResult = RunAgentTurnSuccess | RunAgentTurnCancelled;
+/**
+ * The turn stopped early because a gated tool needs user approval. The loop
+ * stopped offering tools and the model wound down to a final text step; the
+ * approval itself is projected to the runtime's approval surface by the
+ * runtime's tool-executor hook (the loop does not project it). The runtime maps
+ * this to a `waiting_approval`-style outcome instead of a success or failure.
+ */
+export interface RunAgentTurnSuspended {
+  readonly cancelled: false;
+  readonly suspended: true;
+  /** Why the turn suspended + which tool/call tripped the gate. */
+  readonly suspension: SuspensionInfo;
+  /** Assistant UI message ids projected before the suspend (may be empty). */
+  readonly projectedAssistantMessageIds: readonly string[];
+  /** Number of LLM steps the agent ran before suspending. */
+  readonly stepCount: number;
+}
+
+export type RunAgentTurnResult =
+  | RunAgentTurnSuccess
+  | RunAgentTurnCancelled
+  | RunAgentTurnSuspended;
 
 /** Errors `runAgentTurn` returns rather than throws. */
 export type RunAgentTurnErrorKind =
@@ -270,6 +293,37 @@ export interface Cancellation {
   isCancelled(): Promise<boolean>;
   /** Optional human/system-readable reason for the cancellation. */
   getReason(): Promise<string | null>;
+}
+
+/**
+ * Details of an approval/input gate that suspended the turn. Surfaced on the
+ * `RunAgentTurnSuspended` result so the runtime can map the run to a
+ * `waiting_approval` state instead of a failure.
+ */
+export interface SuspensionInfo {
+  /** Why the turn suspended. `approval` = a gated tool needs user approval. */
+  readonly kind: "approval" | "user_input";
+  /** The tool whose call tripped the gate (e.g. `write_file`). */
+  readonly toolName: string;
+  /** The tool-call id that tripped the gate, for correlation with the card. */
+  readonly toolCallId: string;
+}
+
+/**
+ * Suspension port — the loop polls this in `prepareStep` (right after the
+ * cancellation poll). Unlike `Cancellation`, suspension is tripped from INSIDE
+ * a tool execution (a gated tool returning `interrupt_required`): the runtime
+ * mutates a shared signal from its tool-executor hook, and the loop observes it
+ * on the next step. When suspended, the loop stops offering tools (the model
+ * winds down to a final text step) and returns `RunAgentTurnSuspended` rather
+ * than running to completion. Optional: when the port is omitted, gated tools
+ * fall through to the model as a tool error (legacy behavior).
+ */
+export interface Suspension {
+  /** Returns true once a gated tool has suspended the turn. */
+  isSuspended(): Promise<boolean>;
+  /** The suspension details, or null when not suspended. */
+  getSuspension(): Promise<SuspensionInfo | null>;
 }
 
 export interface MemorySourceRef {
@@ -497,6 +551,13 @@ export interface RunAgentTurnPorts {
   readonly streamWriter: StreamWriter;
   readonly runtimeMetadata: RuntimeMetadata;
   readonly cancellation: Cancellation;
+  /**
+   * Optional approval/input gate. When supplied, the loop polls it in
+   * `prepareStep` (right after cancellation) and stops offering tools once a
+   * gated tool has suspended the turn, returning `RunAgentTurnSuspended`. When
+   * omitted, gated tools fall through to the model as a tool error.
+   */
+  readonly suspension?: Suspension;
   readonly memoryRead: MemoryReadPort;
   readonly memoryWrite: MemoryWritePort;
   readonly skillContext: SkillContextProvider;

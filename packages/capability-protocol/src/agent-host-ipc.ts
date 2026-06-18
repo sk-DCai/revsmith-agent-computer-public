@@ -27,6 +27,7 @@ export const agentHostIpcMethods = {
   startRun: "agentHost.startRun",
   cancelRun: "agentHost.cancelRun",
   executeTool: "agentHost.executeTool",
+  resumeApprovedTool: "agentHost.resumeApprovedTool",
   readVfs: "agentHost.readVfs",
   writeVfs: "agentHost.writeVfs",
   createResultRef: "agentHost.createResultRef",
@@ -333,6 +334,55 @@ export function parseAgentHostExecuteToolResponse(
   value: unknown,
 ): AgentHostExecuteToolResponse {
   return agentHostExecuteToolResponseSchema.parse(value);
+}
+
+// agentHost.resumeApprovedTool ---------------------------------------------
+//
+// Desktop streamed turns park on gated capability tools by projecting a
+// display-safe approval to Convex and retaining the full tool input inside the
+// agent-host process. After the renderer resolves the Convex approval, it calls
+// this method with only the non-sensitive correlation ids; the agent-host
+// verifies the approval state before executing the stored call with an
+// in-process capability grant.
+
+export const agentHostResumeApprovedToolRequestSchema = z.object({
+  agentRunId: agentRunIdSchema,
+  toolCallId: z.string().min(1).max(256),
+  approvalId: z.string().min(1).max(128),
+});
+
+export type AgentHostResumeApprovedToolRequest = z.infer<
+  typeof agentHostResumeApprovedToolRequestSchema
+>;
+
+export const agentHostResumeApprovedToolResponseSchema = z.discriminatedUnion(
+  "ok",
+  [
+    z.object({
+      ok: z.literal(true),
+      envelope: z.unknown(),
+    }),
+    z.object({
+      ok: z.literal(false),
+      error: ipcErrorSchema,
+    }),
+  ],
+);
+
+export type AgentHostResumeApprovedToolResponse = z.infer<
+  typeof agentHostResumeApprovedToolResponseSchema
+>;
+
+export function parseAgentHostResumeApprovedToolRequest(
+  value: unknown,
+): AgentHostResumeApprovedToolRequest {
+  return agentHostResumeApprovedToolRequestSchema.parse(value);
+}
+
+export function parseAgentHostResumeApprovedToolResponse(
+  value: unknown,
+): AgentHostResumeApprovedToolResponse {
+  return agentHostResumeApprovedToolResponseSchema.parse(value);
 }
 
 // agentHost.readVfs ---------------------------------------------------------

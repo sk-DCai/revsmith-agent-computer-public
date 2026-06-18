@@ -41,9 +41,12 @@ export {
   type RunAgentTurnPorts,
   type RunAgentTurnResult,
   type RunAgentTurnSuccess,
+  type RunAgentTurnSuspended,
   type RuntimeMetadata,
   type SkillContextProvider,
   type StreamWriter,
+  type Suspension,
+  type SuspensionInfo,
   type ToolRegistry,
 } from "./types.js";
 

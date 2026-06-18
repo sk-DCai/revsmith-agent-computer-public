@@ -121,7 +121,22 @@ function collectLoadedToolNames(value: unknown, loaded: Set<string>, depth = 0):
     loaded.add(name);
   }
 
-  for (const key of ["output", "result", "data", "tools"]) {
+  // The `tool_load` adapter returns `{ descriptors: [{ name, ... }], missing }`,
+  // which the harness wraps as the AI-SDK tool result
+  // `toolResults[i].output.modelVisible.descriptors[].name` (the plain-object
+  // result is placed under `modelVisible` by `normalizeToolResult`, then under
+  // `output` by `envelopeToOutput`). Without `modelVisible`/`descriptors` in
+  // this traversal the walk dead-ends at `output` and never reaches the loaded
+  // names — so a loaded tool is never promoted into `activeTools` and the model
+  // can only re-`tool_search` in a loop, never calling the tool it just loaded.
+  for (const key of [
+    "output",
+    "result",
+    "data",
+    "tools",
+    "modelVisible",
+    "descriptors",
+  ]) {
     collectLoadedToolNames(record[key], loaded, depth + 1);
   }
 }

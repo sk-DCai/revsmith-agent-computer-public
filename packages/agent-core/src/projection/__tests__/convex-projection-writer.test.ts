@@ -43,6 +43,8 @@ const REFS: ProjectionMutationRefs = {
   artifactsInternalCreatePreview: "ref:artifacts.internalCreatePreview",
   approvalsInternalRequestFromWorkflow:
     "ref:approvals.internalRequestFromWorkflow",
+  approvalsBeginGatedToolRequestFromAgent:
+    "ref:approvals.beginGatedToolRequestFromAgent",
   outboxInternalEnqueue: "ref:outbox.internalEnqueue",
   memoryInternalCreate: "ref:memory.internalCreate",
   memoryInternalUpdate: "ref:memory.internalUpdate",
@@ -282,6 +284,79 @@ describe("createConvexProjectionWriter", () => {
         riskLevel: "high",
       },
     });
+  });
+
+  it("routes a gated approval.requested (toolName present) to beginGatedToolRequestFromAgent", async () => {
+    const runMutation = vi.fn().mockResolvedValue({
+      state: "requires_approval",
+      idempotencyKey: "idem-1",
+      approvalId: "appr-1",
+      hookToken: "hook-1",
+    });
+    const writer = createConvexProjectionWriter({ runMutation, mutationRefs: REFS });
+    const input: ApprovalOrInterruptInput = {
+      eventType: "approval.requested",
+      orgId: "org-1",
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      interruptId: "tc-1",
+      approvalRef: "fs.write",
+      riskLevel: "high",
+      displayArgs: '{"path":"/workspace/x.md"}',
+      summary: "Write /workspace/x.md",
+      hookToken: "hook-1",
+      toolName: "write_file",
+      actionType: "write_file",
+      argsHash: "idem-1",
+      idempotencyKey: "idem-1",
+    };
+    const result = await writer.writeApprovalOrInterrupt(input, idempotencyKey());
+    expect(result.ok).toBe(true);
+    // Routed to the gated wrapper, NOT internalRequestFromWorkflow.
+    expect(runMutation.mock.calls[0]?.[0]).toBe(
+      "ref:approvals.beginGatedToolRequestFromAgent",
+    );
+    expect(runMutation.mock.calls[0]?.[1]).toMatchObject({
+      orgId: "org-1",
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      toolName: "write_file",
+      intent: "fs.write",
+      riskLevel: "high",
+      idempotencyKey: "idem-1",
+      hookToken: "hook-1",
+    });
+  });
+
+  it("falls back to internalRequestFromWorkflow when the gated ref is absent", async () => {
+    const runMutation = vi.fn().mockResolvedValue(null);
+    // Refs WITHOUT the gated wrapper (the cloud path).
+    const refsNoGated = {
+      ...REFS,
+      approvalsBeginGatedToolRequestFromAgent: undefined,
+    };
+    const writer = createConvexProjectionWriter({
+      runMutation,
+      mutationRefs: refsNoGated,
+    });
+    const input: ApprovalOrInterruptInput = {
+      eventType: "approval.requested",
+      orgId: "org-1",
+      employeeId: "emp-1",
+      conversationId: "conv-1",
+      interruptId: "tc-1",
+      approvalRef: "fs.write",
+      riskLevel: "high",
+      displayArgs: "x",
+      summary: "x",
+      hookToken: "hook-1",
+      toolName: "write_file",
+    };
+    const result = await writer.writeApprovalOrInterrupt(input, idempotencyKey());
+    expect(result.ok).toBe(true);
+    expect(runMutation.mock.calls[0]?.[0]).toBe(
+      "ref:approvals.internalRequestFromWorkflow",
+    );
   });
 
   it("rejects writeMessageTimeline because harness payload lacks message body", async () => {

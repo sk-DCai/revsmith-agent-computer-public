@@ -11,8 +11,10 @@ import {
 } from "./event-envelope.js";
 import {
   createInMemorySeqAllocator,
+  createLedgerSeededSeqAllocator,
   eventIdempotencyKey,
 } from "./event-seq.js";
+import type { LocalEventLedger } from "./local-event-ledger.js";
 import {
   ApprovalRequestedPayloadSchema,
   ApprovalResolvedPayloadSchema,
@@ -538,6 +540,82 @@ describe("createInMemorySeqAllocator", () => {
   it("peek without next returns 0", async () => {
     const alloc = createInMemorySeqAllocator();
     expect(await alloc.peek(RUN_A)).toBe(0);
+  });
+});
+
+describe("createLedgerSeededSeqAllocator", () => {
+  // A minimal ledger whose persisted head we control directly, so the test
+  // pins the allocator's contract without constructing full event envelopes.
+  function fakeLedger(headByRun: Map<string, number>): LocalEventLedger {
+    return {
+      async append() {
+        throw new Error("not used in these tests");
+      },
+      read() {
+        return {
+          async *[Symbol.asyncIterator]() {
+            // Empty: head()-driven tests never read the event stream.
+          },
+        };
+      },
+      async head(agentRunId) {
+        return { seq: headByRun.get(agentRunId as string) ?? 0 };
+      },
+    };
+  }
+
+  it("starts from an empty ledger at seq 1", async () => {
+    const alloc = createLedgerSeededSeqAllocator(fakeLedger(new Map()));
+    expect(await alloc.next(RUN_A)).toBe(1);
+    expect(await alloc.next(RUN_A)).toBe(2);
+  });
+
+  it("never returns a seq at or below the persisted ledger head", async () => {
+    // This is the regression: a fresh allocator constructed AFTER rows exist
+    // (e.g. the per-executeTool allocator, after `run.started` was persisted at
+    // seq=1) must not restart at 1 and collide.
+    const head = new Map<string, number>([[RUN_A as string, 5]]);
+    const alloc = createLedgerSeededSeqAllocator(fakeLedger(head));
+    expect(await alloc.next(RUN_A)).toBe(6);
+    expect(await alloc.next(RUN_A)).toBe(7);
+  });
+
+  it("two independent allocators sharing one ledger never collide", async () => {
+    // Models allocator A (run lifecycle) and allocator C (per-tool) writing to
+    // the same persistent ledger under the same run id. Each `append` advances
+    // the shared head; the next allocation off either allocator picks it up.
+    const head = new Map<string, number>([[RUN_A as string, 0]]);
+    const ledger = fakeLedger(head);
+    const allocA = createLedgerSeededSeqAllocator(ledger);
+    const allocC = createLedgerSeededSeqAllocator(ledger);
+
+    const a1 = await allocA.next(RUN_A); // 1
+    head.set(RUN_A as string, a1); // A persists seq 1
+    const c1 = await allocC.next(RUN_A); // must be 2, not 1
+    head.set(RUN_A as string, c1);
+    const a2 = await allocA.next(RUN_A); // must be 3
+
+    expect(new Set([a1, c1, a2]).size).toBe(3);
+    expect(a1).toBe(1);
+    expect(c1).toBe(2);
+    expect(a2).toBe(3);
+  });
+
+  it("advances its own counter ahead of the ledger when next() out-races append", async () => {
+    // If several next() calls happen before any append commits, the in-memory
+    // counter still guarantees strictly increasing values.
+    const alloc = createLedgerSeededSeqAllocator(fakeLedger(new Map()));
+    const a = await alloc.next(RUN_A);
+    const b = await alloc.next(RUN_A);
+    const c = await alloc.next(RUN_A);
+    expect([a, b, c]).toEqual([1, 2, 3]);
+  });
+
+  it("isolates runs", async () => {
+    const head = new Map<string, number>([[RUN_A as string, 9]]);
+    const alloc = createLedgerSeededSeqAllocator(fakeLedger(head));
+    expect(await alloc.next(RUN_A)).toBe(10);
+    expect(await alloc.next(RUN_B)).toBe(1);
   });
 });
 

@@ -416,6 +416,17 @@ export async function runAgentTurn(
           // after stream finish.
           return { activeTools: [] };
         }
+        // A gated tool may have suspended the turn from inside its execution
+        // (the runtime's tool-executor hook flips the suspension signal when a
+        // tool returns `interrupt_required`). Same mechanism as cancellation:
+        // stop offering tools so the model winds down to a final text step; the
+        // outer loop maps the suspension to a `suspended` result after finish.
+        if (ports.suspension !== undefined) {
+          const suspended = await ports.suspension.isSuspended();
+          if (suspended) {
+            return { activeTools: [] };
+          }
+        }
         const activeTools = selectTaskActiveToolNames({
           availableToolNames,
           stepNumber,
@@ -653,6 +664,25 @@ export async function runAgentTurn(
       logger.warn("memoryWrite.upsert returned err", {
         runId,
         error: memResult.error.message,
+      });
+    }
+  }
+
+  // A gated tool may have suspended the turn for approval. We still ran the
+  // post-stream projection above so the "approval pending" tool result + the
+  // model's wind-down text are visible; here we surface the suspension so the
+  // runtime maps the run to a waiting-approval outcome instead of a plain
+  // success. The approval itself was already projected to the runtime's
+  // approval surface by the tool-executor hook that flipped the signal.
+  if (ports.suspension !== undefined) {
+    const suspension = await ports.suspension.getSuspension();
+    if (suspension !== null) {
+      return ok({
+        cancelled: false,
+        suspended: true,
+        suspension,
+        projectedAssistantMessageIds: projectedIds,
+        stepCount: streamResult.steps.length,
       });
     }
   }

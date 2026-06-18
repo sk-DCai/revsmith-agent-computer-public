@@ -95,6 +95,7 @@ export {
 export {
   type EventIdempotencyKeyInput,
   createInMemorySeqAllocator,
+  createLedgerSeededSeqAllocator,
   eventIdempotencyKey,
   type SeqAllocator,
 } from "./events/event-seq.js";
