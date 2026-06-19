@@ -50,6 +50,7 @@ export const desktopRuntimeConfigSchema = z.object({
   appUrl: z.string().url().optional(),
   appUrlSource: z.union([
     z.literal("REVSMITH_APP_URL"),
+    z.literal("APP_URL"),
     z.literal("NEXT_PUBLIC_APP_URL"),
     z.literal("unset"),
   ]),
